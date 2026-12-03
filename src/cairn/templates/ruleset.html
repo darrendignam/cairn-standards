@@ -34,6 +34,7 @@
 
   {% if notes_html %}
   <h2>Revision notes</h2>
+  {# `safe` only because render._prose_html rebuilt this from an allowlist (#52). #}
   <div class="prose">{{ notes_html | safe }}</div>
   {% endif %}
 

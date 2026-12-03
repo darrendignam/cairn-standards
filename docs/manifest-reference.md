@@ -320,6 +320,25 @@ second checkout, and it is described in [Lifecycle and freezing](lifecycle-and-f
 `content/schematron-v<major>-<revision>.md` are optional notes for one publication; the `notes:`
 field in the manifest does the same job for shorter text.
 
+It is Markdown with the `extra` extensions (tables, footnotes, definition lists, fenced code,
+abbreviations, `{: }` attributes), and the overview also gets `[TOC]` and heading ids. What it
+renders to is rebuilt from an allowlist before it reaches a page, so prose can format and link
+but never run anything:
+
+- Raw HTML for anything Markdown would not produce itself (`<script>`, `<iframe>`, `<style>`,
+  `<form>`, and so on) is shown on the page as text. HTML comments are dropped, so notes to the
+  next editor stay out of the page.
+- `{: }` attributes may set `id`, `class` and `title`, besides the ones Markdown itself writes
+  (a link's URL, an image's `alt`). `style` and event handlers such as `onclick` are removed.
+- A link or image URL must be `http:`, `https:`, `mailto:`, or relative (`/ead`, `../eac`,
+  `#section`). Any other scheme, `javascript:` and `data:` included, is removed, and the text
+  stays on the page unlinked.
+- Images load only from this site: the Content-Security-Policy refuses any other host.
+- Table column alignment works as usual.
+
+Anything removed or shown as text is logged by the build as `unsafe markup neutralised`, naming
+the page it was on.
+
 All of it is optional. A file that cannot be read does not fail the build: the page falls back
 to the one-line summary, and the run reports `CONTENT UNREADABLE` so the omission is not silent.
 A file that is a symbolic link, or resolves outside the standard's folder, is refused the same

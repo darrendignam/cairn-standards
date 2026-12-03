@@ -57,6 +57,10 @@ rules revision in `content/schematron-v<major>-<revision>.md`.
 
 Commit real files. `cairn validate` refuses a symbolic link anywhere under `standards/`.
 
+Write Markdown rather than HTML. Raw HTML that Markdown would not produce itself is shown on the
+page as text, and links must be `http:`, `https:`, `mailto:` or relative. The details are in
+[docs/manifest-reference.md](docs/manifest-reference.md#prose-beside-the-manifest).
+
 ### 3. Validate locally
 
 ```bash
