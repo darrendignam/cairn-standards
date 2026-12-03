@@ -337,6 +337,7 @@ class SyncStats:
     repaired: int = 0
     restored: int = 0
     recovered: int = 0
+    rebuilt_from_files: int = 0
     withdrawn_unrecorded: int = 0
     unreadable: int = 0
     unreachable: int = 0
@@ -402,6 +403,10 @@ class PublicationPlan:
     publishing: bool = False
     # published but not served: read, not written, including its metadata
     dormant: bool = False
+    # published, with its artifacts on the volume and provenance.json gone. Decided once, in the
+    # plan, from the same evidence as `already_published_here`, so the dormant and the served
+    # paths cannot disagree about it
+    record_lost: bool = False
 
     @property
     def records(self) -> list[dict]:
@@ -698,6 +703,14 @@ def _plan_publication(
         # directory means there is nothing here to contradict, and the release is rebuilt.
         already_published_here = any((vdir / a.name).exists() for a in publication.artifacts)
 
+    # Carried to the commit phase so the loss is reported, whatever the cycle then does about
+    # it. Rebuilding the record once upstream corroborates every file is allowed; doing it
+    # silently is not, and it used to exit 0 with no marker while losing one artifact of the
+    # same release exited 3 with INTEGRITY CHECK FAILED. Never a draft's: a draft keeps no
+    # promise, and its first sync writes artifacts before any record exists, so a kill between
+    # the two leaves exactly this state with nothing lost.
+    record_lost = prior is None and already_published_here and publication.ever_published
+
     # A release whose whole directory was lost therefore republishes: nothing here contradicts
     # anything. That is a restoration rather than a silent adoption of drift only because the
     # schema requires a published release to pin its own `ref`. That makes the two the same
@@ -749,7 +762,10 @@ def _plan_publication(
     # Publishing an un-served release writes nothing and loses nothing: restoring service ends
     # dormancy, and that cycle takes the ordinary published path and fetches at the pinned ref.
     if _is_dormant(publication):
-        return PublicationPlan(publication, vdir, [], [], damaged_metadata, prior, publishing_now, dormant=True)
+        return PublicationPlan(
+            publication, vdir, [], [], damaged_metadata, prior, publishing_now,
+            dormant=True, record_lost=record_lost,
+        )
 
     # Checked before the artifact loop so that the precise refusal wins: a manifest that drops
     # one artifact and adds another would otherwise be refused for the replacement, which is
@@ -902,7 +918,10 @@ def _plan_publication(
             f"  silently disables every later integrity comparison for that file."
         )
 
-    return PublicationPlan(publication, vdir, planned, orphans, damaged_metadata, prior, publishing_now)
+    return PublicationPlan(
+        publication, vdir, planned, orphans, damaged_metadata, prior, publishing_now,
+        record_lost=record_lost,
+    )
 
 
 def _commit_publication(std: Standard, plan: PublicationPlan, stats: SyncStats, *, log) -> None:
@@ -1002,6 +1021,15 @@ def _commit_publication(std: Standard, plan: PublicationPlan, stats: SyncStats, 
     # had not.
     if plan.damaged_metadata:
         stats.recovered += 1
+    if plan.record_lost:
+        # Every artifact reached here corroborated: with no record, `_decide` refuses any file
+        # that is missing, unreadable or different from upstream, so the files were kept as
+        # they were and only the record is new.
+        stats.rebuilt_from_files += 1
+        log(
+            f"  [FIX]  {std.id} {publication.slug}: {PROVENANCE_NAME} was lost and its files were not; "
+            f"record rebuilt from them, as upstream agrees"
+        )
     if plan.publishing:
         stats.published += 1
         log(f"  [pub]  {std.id} {publication.slug} published; write-once now applies to it")
@@ -1103,7 +1131,7 @@ def _write_publication_metadata(std: Standard, plan: PublicationPlan, stats: Syn
             # deploy starts from. The URLs answer 410 and nothing on the volume is damaged, so
             # it is not counted: counting it exited 3, which fails the image build for good
             # the moment any release is withdrawn.
-            if not any((plan.vdir / art.name).exists() for art in publication.artifacts):
+            if not plan.record_lost:
                 log(f"  [skip] {std.id} {publication.slug}: withdrawn, and not on this volume")
                 return
             # Files but no record. Nothing to correct and nothing safe to rebuild: corroborating

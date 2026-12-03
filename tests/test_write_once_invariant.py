@@ -50,6 +50,7 @@ from unittest import mock
 import pytest
 
 from fakes import FakeClient
+from cairn.cli import EXIT_ATTENTION, build_parser, cmd_sync
 from cairn.manifest import (
     Artifact,
     Lifecycle,
@@ -192,6 +193,15 @@ def _check_invariant(state, provenance, on_disk, upstream, served: Path, before,
     if lifecycle is Lifecycle.DRAFT:
         return
 
+    # A published release whose record is gone has lost the only statement of what it
+    # published, and its files can at best corroborate it. Rebuilding the record is allowed and
+    # so is refusing to, but not saying nothing: the record was once rewritten from the files
+    # with exit 0 and no marker. With no files either, the whole directory is gone and the
+    # release republishes from its pin, which is reported as a publication instead.
+    if provenance == "absent" and on_disk != "missing" and not failed:
+        reported = stats.rebuilt_from_files if is_served else stats.withdrawn_unrecorded
+        assert reported == 1, f"{case}: a published release lost its record and the run said nothing"
+
     # Published but not served: dormant. Not fetched, not compared, not written, whatever state
     # the directory is in - including an artifact that has gone missing. Requiring the file to
     # be present sent that case down the fetch path, where a re-tagged upstream (the usual
@@ -287,6 +297,41 @@ def test_the_oracle_objects_to_a_dormant_release_being_written_to(tmp_path):
 
     with pytest.raises(AssertionError, match="dormant release was written to"):
         _check_invariant(dormant, "valid", "published", "moved", served, before, SyncStats(), "meta")
+
+
+def test_the_oracle_objects_to_a_lost_record_rebuilt_in_silence(tmp_path):
+    """The arm for a record that vanished while its files stayed. The bytes are untouched in
+    that case, so every other arm passes it, and a sync that rebuilt the record, failed nothing
+    and moved no counter passed all of them."""
+    served = _seed(tmp_path, PUBLISHED_SERVED, "absent", "published")
+    before = served.read_bytes()
+
+    with pytest.raises(AssertionError, match="lost its record and the run said nothing"):
+        _check_invariant(PUBLISHED_SERVED, "absent", "published", "unchanged", served, before,
+                         SyncStats(), "meta")
+
+
+@pytest.mark.parametrize("kind,verify", list(itertools.product(KINDS, VERIFY)))
+def test_a_lost_record_rebuilt_from_corroborated_files_reaches_an_operator(tmp_path, capsys, kind, verify):
+    """The matrix row "published, record absent, files present, upstream agrees", taken through
+    the command line, because the oracle reads counters and an operator reads an exit code and
+    a marker. It exited 0 with neither, while the same release missing one artifact exited 3
+    with INTEGRITY CHECK FAILED."""
+    served = _seed(tmp_path, PUBLISHED_SERVED, "absent", "published", kind)
+    inode = served.stat().st_ino
+    args = build_parser().parse_args(["sync", "--root", str(tmp_path), *(["--verify"] if verify else [])])
+
+    with mock.patch("cairn.sync.http_client", lambda: FakeClient(PUBLISHED)):
+        rc = cmd_sync(args, [_standard(PUBLISHED_SERVED, kind)])
+    captured = capsys.readouterr()
+    print(captured.out, captured.err, sep="\n")
+
+    assert rc == EXIT_ATTENTION, f"a lost record exited {rc}"
+    assert "INTEGRITY CHECK FAILED: 1 published publication(s) had lost their" in captured.err
+    assert "the record was rebuilt from them" in captured.err
+    assert served.read_bytes() == PUBLISHED and served.stat().st_ino == inode, "corroborated bytes were rewritten"
+    record = json.loads((served.parent / "provenance.json").read_text())
+    assert record["artifacts"][0]["sha256"] == sha256_hex(PUBLISHED), record
 
 
 # --- the second matrix: what a release's status changing between cycles may do -------------

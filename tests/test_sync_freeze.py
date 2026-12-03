@@ -1342,6 +1342,57 @@ def test_a_release_with_no_record_at_all_keeps_its_guards(tmp_path):
     assert (vdir / "demo.xsd").read_bytes() == b"PUBLISHED"
 
 
+def test_a_published_release_that_lost_its_record_is_rebuilt_and_reported(tmp_path):
+    """The counterpart where upstream agrees. The record was rewritten from the files with a
+    fresh fetch time, exit 0 and no marker, while losing one artifact of the same release
+    exited 3 with INTEGRITY CHECK FAILED: the only statement of what was published vanished
+    and nobody was told."""
+    sync_standard(_std(), tmp_path, _FakeClient(b"PUBLISHED"), log=lambda *a: None)
+    vdir = site_dir(tmp_path) / "demo" / "v1.0.0"
+    inode = (vdir / "demo.xsd").stat().st_ino
+    (vdir / "provenance.json").unlink()
+
+    lines: list[str] = []
+    with mock.patch("cairn.sync.http_client", lambda: _FakeClient(b"PUBLISHED")):
+        stats = sync_all([_std()], tmp_path, log=lines.append)
+    print("\n".join(lines))
+
+    assert not stats.failures, stats.failures
+    assert stats.rebuilt_from_files == 1, "a lost record was rebuilt in silence"
+    assert stats.published == 0 and stats.recovered == 0, "reported as something other than a lost record"
+    assert any("[FIX]" in line and "provenance.json was lost" in line for line in lines), lines
+    assert (vdir / "demo.xsd").stat().st_ino == inode, "corroborated bytes were rewritten under a cached URL"
+    record = json.loads((vdir / "provenance.json").read_text())
+    assert record["lifecycle"] == "published", record
+    assert record["artifacts"][0]["sha256"] == sha256_hex(b"PUBLISHED"), record
+
+    with mock.patch("cairn.sync.http_client", lambda: _FakeClient(b"PUBLISHED")):
+        again = sync_all([_std()], tmp_path, log=lambda *a: None)
+    assert again.rebuilt_from_files == 0, "a record already rebuilt was reported as lost again"
+
+
+def test_a_lost_record_whose_rebuild_failed_is_not_reported_as_rebuilt(tmp_path):
+    """Counted after the write it describes, like every sibling counter: counted before it, a
+    full disk would have the marker say the record was rebuilt while the volume still had none."""
+    sync_standard(_std(), tmp_path, _FakeClient(b"PUBLISHED"), log=lambda *a: None)
+    vdir = site_dir(tmp_path) / "demo" / "v1.0.0"
+    (vdir / "provenance.json").unlink()
+
+    def fail_on_provenance(path, data):
+        if path.name == "provenance.json":
+            raise OSError(28, "No space left on device")
+        return atomic_write(path, data)
+
+    with mock.patch("cairn.sync.atomic_write", fail_on_provenance), \
+         mock.patch("cairn.sync.http_client", lambda: _FakeClient(b"PUBLISHED")):
+        stats = sync_all([_std()], tmp_path, log=lambda *a: None)
+    print(stats.failures)
+
+    assert stats.failures, "the failed metadata write must be reported"
+    assert not (vdir / "provenance.json").exists(), "premise: the record is still missing"
+    assert stats.rebuilt_from_files == 0, "a rebuild that did not happen was reported as one"
+
+
 def test_a_dot_name_in_provenance_is_refused(tmp_path):
     """"." and ".." match a bare-filename character class but are not filenames. A record naming
     ".." was accepted, listed as an orphan and reached (vdir / "..").unlink(), which raises
@@ -1828,6 +1879,7 @@ def test_a_withdrawn_release_with_files_but_no_record_is_reported(tmp_path):
 
     assert stats.withdrawn_unrecorded == 1
     assert stats.recovered == 0, "nothing was rebuilt, so nothing may be reported as rebuilt"
+    assert stats.rebuilt_from_files == 0, "nothing was rebuilt, so nothing may be reported as rebuilt"
     assert not (vdir / "provenance.json").exists(), "an unverified record was invented"
     assert (vdir / "demo.xsd").read_bytes() == b"<xs:schema/>", "a withdrawn release's files were touched"
 
@@ -1868,6 +1920,7 @@ def test_an_interrupted_first_publication_is_finished_by_the_next_cycle(tmp_path
 
     assert not resumed.failures, resumed.failures
     assert resumed.published == 1, "the resumed cycle is the publication, and is reported as one"
+    assert resumed.rebuilt_from_files == 0, "the placeholder says nothing was published, so no record was lost"
     record = json.loads((vdir / "provenance.json").read_text())
     assert record["lifecycle"] == "published"
     assert sorted(a["name"] for a in record["artifacts"]) == ["a.xsd", "b.xsd"]

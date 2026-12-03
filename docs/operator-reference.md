@@ -158,14 +158,26 @@ Service is restored automatically where it can be.
 
 **`INTEGRITY CHECK FAILED`** - one of: a standard could not be verified; a served file did not
 match its recorded checksum and was rewritten from upstream; a published file had vanished and
-was restored; a draft's damaged provenance was rebuilt; or a withdrawn publication has files on
-the volume but no provenance record. That last one changes nothing (its URLs answer 410) and
-is resolved by setting `served: true`, which restores the record or refuses the files. A
-withdrawn publication with neither files nor a record is normal on any fresh volume or image
-build, and is only logged. Where a repair happened the published
-bytes are correct again and service needs no action - but something wrote to files nothing
-should be writing to, and that is worth understanding before it reaches a file whose upstream is
-gone.
+was restored; a draft's damaged provenance was rebuilt; a published publication lost its
+`provenance.json` while its files stayed, and the record was rebuilt from those files because
+upstream still serves the same bytes; or a withdrawn publication has files on the volume but no
+provenance record.
+
+The lost record is rebuilt only when every file is present and matches upstream, so nothing
+published changed; a file that is missing or disagrees is refused as
+`UNVERIFIABLE PUBLISHED FILE` instead. What is gone for good is the original record: the rebuilt
+one dates its fetch times from that cycle and records the commit the ref resolves to now. If you
+have a backup of the old `provenance.json`, compare the checksums.
+
+The withdrawn case changes nothing (its URLs answer 410) and is resolved by setting
+`served: true`, which restores the record or refuses the files; a restored record is reported
+once more, as the lost-record case above. A withdrawn publication with neither files nor a
+record is normal on any fresh volume or image build, and is only logged. A published one whose
+whole directory is gone is republished from its pinned ref and reported as `VERSION PUBLISHED`.
+
+Where a repair happened the published bytes are correct again and service needs no action -
+but something wrote to files nothing should be writing to, and that is worth understanding
+before it reaches a file whose upstream is gone.
 
 **`CORRUPTED FILE(S) RESTORED`** and **`DAMAGED RECORD(S) REBUILT`** - the same two repairs,
 counted on the one-line summary `cairn sync` prints on stdout, where the `INTEGRITY CHECK
