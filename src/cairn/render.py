@@ -527,6 +527,17 @@ def _render_catalog(standards: list[Standard], root: Path) -> str:
             )
         return out
 
+    def state_json(unit: Publication) -> dict:
+        """What a client needs to know before caching or citing a release or revision.
+
+        `lifecycle` answers "may these bytes still change?" and `served` answers "do these
+        URLs answer?", the two facts the manifest keeps apart. `status`, the badge word, was
+        the only state the catalog carried: it said `stable` for a draft still following a
+        branch while `maturity` was asked first, and `withdrawn` cannot say whether what was
+        withdrawn had been frozen. It stays for the clients that read it.
+        """
+        return {"lifecycle": unit.lifecycle, "served": unit.is_served, "status": unit.label}
+
     def rules_json(std):
         """The rules track, ordered newest first within each major line.
 
@@ -540,7 +551,7 @@ def _render_catalog(standards: list[Standard], root: Path) -> str:
                 "applies_to": rules.applies_to,
                 "tested_against": rules.tested_against,
                 "minimum_version": rules.minimum_version,
-                "status": rules.label,
+                **state_json(rules),
                 "released": rules.released,
                 "url": f"{BASE_URL}/{std.id}/{rules.slug}",
                 "artifacts": artifact_json(std, rules),
@@ -579,7 +590,7 @@ def _render_catalog(standards: list[Standard], root: Path) -> str:
                 "releases": [
                     {
                         "version": rel.version,
-                        "status": rel.label,
+                        **state_json(rel),
                         "released": rel.released,
                         "url": f"{BASE_URL}/{std.id}/{rel.slug}",
                         "artifacts": artifact_json(std, rel),

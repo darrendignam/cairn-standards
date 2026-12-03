@@ -28,7 +28,7 @@ a schema that had not changed. See
 | --- | --- | --- |
 | `lifecycle` | `draft`, `published` | whether the bytes may still change. Moves in one direction only |
 | `served` | `true` (default), `false` | whether the URLs answer `200` or `410` |
-| `maturity` | `alpha`, `beta`, `stable`, `deprecated` | the badge on the page. No behaviour at all |
+| `maturity` | `alpha`, `beta`, `stable`, `deprecated` | the badge word once published. No behaviour at all. Refused on a draft |
 
 Which gives four states:
 
@@ -38,6 +38,11 @@ Which gives four states:
 | `draft` | `false` | abandoned draft | yes | 410 |
 | `published` | `true` | published | no | 200 |
 | `published` | `false` | withdrawn from service, promise intact | no | 410 |
+
+`catalog.json` states both fields for every release and rules revision, as `lifecycle` and
+`served`, beside `status`, which is the badge word. A client deciding whether it may cache or
+cite something reads the two fields: `withdrawn` is the badge for both un-served states, and
+only `lifecycle` says whether what was withdrawn had been frozen.
 
 These are two fields rather than one because they answer two independent questions. They were
 one six-value `status` enum once, in which `withdrawn` was neither mutable nor served, so every
@@ -70,6 +75,10 @@ listed. Withdrawing is what you do when an upstream tag has moved or gone.
 - **`maturity` is a label and nothing else.** Under the old enum, `status: beta` was frozen and
   served, behaviourally identical to `stable`, so an author writing it to mean "still moving"
   got a publication the syncer refused to update. Freezing is `lifecycle` now.
+- **A draft's badge always says `draft`.** `maturity` is refused on a draft, and the badge and
+  the catalog's `status` ask the lifecycle before they ask `maturity`. They once asked
+  `maturity` first, so `maturity: stable` on a draft read `stable` for bytes that still follow
+  a branch. Set `maturity` in the edit that publishes the release or revision.
 - **A published publication must pin its own `ref`, and it should be a tag or a commit SHA.**
   Validation requires the field. It cannot check what the value points at, because a tag and a
   branch are indistinguishable as strings. Pinning a tag is what makes a publication rebuildable

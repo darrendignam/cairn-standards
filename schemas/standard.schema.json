@@ -117,7 +117,7 @@
         "maturity": {
           "type": "string",
           "enum": ["alpha", "beta", "stable", "deprecated"],
-          "description": "Display label only. Has no effect on freezing or serving."
+          "description": "Display label only: the badge word and the catalog status of a published release. Has no effect on freezing or serving. cairn refuses it on a draft, whose badge always says draft because its bytes still follow a branch; set it in the edit that publishes the release."
         },
         "released": { "type": "string", "format": "date" },
         "notes": { "type": "string" },
@@ -172,7 +172,7 @@
         "maturity": {
           "type": "string",
           "enum": ["alpha", "beta", "stable", "deprecated"],
-          "description": "Display label only. Has no effect on freezing or serving."
+          "description": "Display label only: the badge word and the catalog status of a published revision. Has no effect on freezing or serving. cairn refuses it on a draft, whose badge always says draft because its bytes still follow a branch; set it in the edit that publishes the revision."
         },
         "released": { "type": "string", "format": "date" },
         "notes": { "type": "string" },

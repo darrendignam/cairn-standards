@@ -102,7 +102,7 @@ does not move where the document is served. See [The URL contract](url-contract.
 releases:
   - version: 1.0.0
     lifecycle: published      # draft | published
-    maturity: stable          # optional: alpha | beta | stable | deprecated
+    maturity: stable          # optional, published only: alpha | beta | stable | deprecated
     served: true              # optional, default true
     ref: EAS-2026-07          # required once published
     released: "2026-07-31"    # optional, quoted
@@ -117,13 +117,15 @@ releases:
 
 Versions are strict three-part semver: `MAJOR.MINOR.PATCH`, all integers written in ASCII
 digits. There is no support for pre-release or build suffixes. `1.0.0-rc1` is invalid, and
-would also break version sorting, which parses three integers. To express pre-release maturity
-use `maturity`.
+would also break version sorting, which parses three integers. A version still in preparation
+is a `draft`, and its badge says so; to mark a published version as pre-release, use
+`maturity: alpha` or `beta`.
 
 `lifecycle`, `served` and `maturity` are three separate fields doing three separate jobs; what
 each decides is in [Lifecycle and freezing](lifecycle-and-freezing.md). The short version:
 `lifecycle` decides whether the bytes may still change, `served` decides whether the URLs
-answer, and `maturity` is a label with no behaviour at all.
+answer, and `maturity` is a label with no behaviour at all. `maturity` is refused on a draft,
+whose badge and catalog `status` always say `draft`.
 
 **Quote the dates.** YAML parses a bare `2026-07-31` as a date object, and the schema requires
 a string, so the unquoted form fails validation.
