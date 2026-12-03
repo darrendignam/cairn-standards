@@ -104,10 +104,6 @@ def _repo_owner_name(repo: str) -> tuple[str, str]:
     return owner, name
 
 
-def _release_asset_tag(std: Standard, publication: Publication, art: Artifact) -> str | None:
-    return art.release_tag or publication.ref or std.source.ref
-
-
 def _recorded_release_asset(std: Standard, publication: Publication, art: Artifact, frozen: dict) -> Resolved | None:
     """Where a frozen release asset was published from, if the manifest still names that place.
 
@@ -119,8 +115,8 @@ def _recorded_release_asset(std: Standard, publication: Publication, art: Artifa
     source = frozen.get("source")
     if art.from_ != "release-asset" or not isinstance(source, dict) or not source.get("url"):
         return None
-    repo = art.repo or std.source.repo
-    tag = _release_asset_tag(std, publication, art)
+    locator = artifact_locator(std, publication, art)
+    repo, tag = locator["repo"], locator["ref"]
     asset_name = unquote(source["url"].rsplit("/", 1)[-1])
     if source.get("repo") != repo or source.get("ref") != tag:
         return None
@@ -155,7 +151,7 @@ def resolve(std: Standard, publication: Publication, art: Artifact, client: http
         return Resolved(url=f"https://{owner}.github.io/{name}/{art.path}", repo=repo)
 
     if art.from_ == "release-asset":
-        tag = _release_asset_tag(std, publication, art)
+        tag = ref
         if not tag:
             raise SyncError(f"{std.id} {publication.slug} {art.name}: release-asset needs a release_tag")
         api = f"{API_BASE}/repos/{repo}/releases/tags/{tag}"

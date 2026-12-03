@@ -1816,17 +1816,8 @@ def _seed_release_asset(root, content: bytes, recorded_ref: str = "main"):
     prov_path.write_text(json.dumps(prov), encoding="utf-8")
 
 
-class _CountsRequests(_FakeClient):
-    def __init__(self, content: bytes):
-        super().__init__(content)
-        self.requests: list[str] = []
-
-    def get(self, url, headers=None):
-        self.requests.append(url)
-        response = super().get(url, headers)
-        if "/releases/tags/" in url:
-            response.json = lambda: {"assets": [{"name": "demo.xsd", "browser_download_url": ASSET_URL}]}
-        return response
+def _counting_client(content: bytes) -> _FakeClient:
+    return _FakeClient(content, json_body={"assets": [{"name": "demo.xsd", "browser_download_url": ASSET_URL}]})
 
 
 def _release_asset_std(release_tag=None):
@@ -1840,21 +1831,21 @@ def test_a_frozen_release_asset_makes_no_api_call_on_an_ordinary_cycle(tmp_path)
     that never fetches, it spent the rate limit, and once the upstream Release was deleted it
     failed an intact, served release on every cycle."""
     _seed_release_asset(tmp_path, b"FROZEN")
-    client = _CountsRequests(b"FROZEN")
+    client = _counting_client(b"FROZEN")
 
     stats = sync_standard(_release_asset_std(), tmp_path, client, log=lambda *a: None)
 
-    assert client.requests == [], client.requests
+    assert client.requested == [], client.requested
     assert stats.skipped == 1 and not stats.failures
 
 
 def test_verify_still_resolves_a_frozen_release_asset(tmp_path):
     _seed_release_asset(tmp_path, b"FROZEN")
-    client = _CountsRequests(b"FROZEN")
+    client = _counting_client(b"FROZEN")
 
     stats = sync_standard(_release_asset_std(), tmp_path, client, verify=True, log=lambda *a: None)
 
-    assert any("/releases/tags/main" in url for url in client.requests), client.requests
+    assert any("/releases/tags/main" in url for url in client.requested), client.requested
     assert stats.verified == 1
 
 
@@ -1865,10 +1856,10 @@ def test_a_repointed_release_asset_is_resolved_again_and_refused_on_verify(tmp_p
     a repoint is refused by the pull-request gate, and by the verify pass, as for any source.
     """
     _seed_release_asset(tmp_path, b"FROZEN")
-    ordinary = _CountsRequests(b"FROZEN")
+    ordinary = _counting_client(b"FROZEN")
     sync_standard(_release_asset_std(release_tag="v2"), tmp_path, ordinary, log=lambda *a: None)
-    assert any("/releases/tags/v2" in url for url in ordinary.requests), ordinary.requests
+    assert any("/releases/tags/v2" in url for url in ordinary.requested), ordinary.requested
 
     with pytest.raises(SyncError, match="FROZEN VERSION REPOINTED"):
-        sync_standard(_release_asset_std(release_tag="v2"), tmp_path, _CountsRequests(b"FROZEN"),
+        sync_standard(_release_asset_std(release_tag="v2"), tmp_path, _counting_client(b"FROZEN"),
                       verify=True, log=lambda *a: None)

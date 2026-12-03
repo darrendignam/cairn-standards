@@ -168,6 +168,16 @@ artifact and then overwrite it with its own metadata.
   globs; matching nothing, or more than one, fails rather than guessing.
 - `github-pages` derives the host from the repo, so `repo` must be the Pages repo and `path`
   is the path within the published site.
+- Each type reads only its own fields, and an artifact that sets one its type never reads is
+  refused rather than ignored. In particular `ref` on a `release-asset` does not choose the
+  tag: use `release_tag`.
+
+| `from` | Reads | Refused on the artifact |
+| --- | --- | --- |
+| `repo` | `repo`, `ref`, `path` | `url`, `asset`, `release_tag` |
+| `github-pages` | `repo`, `path` | `ref`, `url`, `asset`, `release_tag` |
+| `release-asset` | `repo`, `release_tag` (as the tag), `asset` | `ref`, `path`, `url` |
+| `url` | `url` | `repo`, `ref`, `path`, `asset`, `release_tag` |
 
 Every download, from any source, must finish within 300 seconds and stay under 256 MiB.
 A slower or larger response fails that artifact's standard for the cycle rather than
@@ -217,8 +227,10 @@ Most specific wins:
 artifact.ref  >  the publication's ref  >  source.ref
 ```
 
-The same order applies to `repo`, which is how a tag-library PDF is pulled from a different
-repository than the schemas.
+For a `release-asset`, `release_tag` takes the place of `artifact.ref`. The same order applies to
+`repo` (artifact, then source), which is how a tag-library PDF is pulled from a different
+repository than the schemas. A `url` artifact inherits nothing, so moving `source.repo` or
+`source.ref` never counts as repointing it.
 
 This precedence is defined once, in `artifact_locator` (`src/cairn/manifest.py`), and both the
 fetch and the write-once check read it from there. That is deliberate: comparing the literal
@@ -253,7 +265,7 @@ A manifest can be perfectly schema-valid and still fail these:
 - every `major_lines[].latest` names a release that exists, is in that major line, and is served
 - every release's major has a `major_lines` entry
 - no duplicate artifact names within one release or revision
-- each artifact carries the locator field its `from` requires
+- each artifact carries the locator field its `from` requires, and none its `from` never reads
 - no `repo`, `ref`, `path` or `release_tag` (on the source, a publication or an artifact) has
   an empty, `.` or `..` segment, a backslash, or a percent-encoded separator, any of which
   would fetch from a different repository than the one recorded in provenance

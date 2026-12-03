@@ -491,6 +491,17 @@ _LOCATOR_REQUIREMENTS = {
     "url": ("url",),
 }
 
+# Artifact fields each source type never reads. Refused rather than ignored, because each looks
+# as though it means something: `ref` on a release asset reads like it picks the tag, but the
+# tag comes from `release_tag`, then the publication's ref, then `source.ref`, so a contributor
+# setting it to pin a file pinned nothing.
+_LOCATOR_IGNORED = {
+    "repo": ("url", "asset", "release_tag"),
+    "github-pages": ("ref", "url", "asset", "release_tag"),
+    "release-asset": ("ref", "path", "url"),
+    "url": ("repo", "ref", "path", "asset", "release_tag"),
+}
+
 
 # Path segments of a GitHub URL Cairn builds: raw.githubusercontent.com/<repo>/<ref>/<path> and
 # api.github.com/repos/<repo>/... A `.` or `..` segment, an empty one, or the percent-encoded
@@ -691,6 +702,12 @@ def _semantic_checks(std: Standard, manifest_file: Path) -> list[str]:
                     errors.append(
                         f"{rel.noun} {rel.slug} artifact '{art.name}': from='{art.from_}' requires '{field_name}'"
                     )
+            for field_name in _LOCATOR_IGNORED.get(art.from_, ()):
+                if getattr(art, field_name):
+                    errors.append(
+                        f"{rel.noun} {rel.slug} artifact '{art.name}': from='{art.from_}' does not "
+                        f"use '{field_name}'; remove it"
+                    )
     return errors
 
 
@@ -749,16 +766,25 @@ def artifact_locator(std: Standard, rel: Publication, art: Artifact) -> dict[str
     syncer so the write-once check and the fetch agree by construction. Comparing the literal
     manifest fields instead would miss a `source.ref` move that a frozen release silently
     inherits, which repoints published bytes without touching the release block at all.
+
+    Only the coordinates the artifact's source type actually reads are filled in; the rest are
+    None. Including the others made the two disagree: a `from: url` artifact carried the
+    inherited repo and ref, so moving `source.repo` was refused as a repoint of bytes it never
+    came from; and a release asset carried `artifact.ref`, which the fetch ignores for the
+    release tag, so moving the release's ref repointed the download with no change reported.
     """
-    return {
-        "from": art.from_,
-        "repo": art.repo or std.source.repo,
-        "ref": art.ref or rel.ref or std.source.ref,
-        "path": art.path,
-        "url": art.url,
-        "asset": art.asset,
-        "release_tag": art.release_tag,
-    }
+    repo = art.repo or std.source.repo
+    located: dict[str, str | None] = dict.fromkeys(("repo", "ref", "path", "url", "asset"))
+    located["from"] = art.from_
+    if art.from_ == "url":
+        located["url"] = art.url
+    elif art.from_ == "github-pages":
+        located.update(repo=repo, path=art.path)
+    elif art.from_ == "release-asset":
+        located.update(repo=repo, ref=art.release_tag or rel.ref or std.source.ref, asset=art.asset)
+    else:
+        located.update(repo=repo, ref=art.ref or rel.ref or std.source.ref, path=art.path)
+    return located
 
 
 def compare_to_baseline(current: list[Standard], baseline: list[Standard]) -> list[str]:
