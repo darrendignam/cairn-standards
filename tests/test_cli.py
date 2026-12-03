@@ -85,13 +85,9 @@ def _publish(root: Path, **kwargs) -> None:
     assert "VERSION PUBLISHED" in err.getvalue(), "a publication must still be reported"
 
 
-def test_the_image_build_survives_a_withdrawn_release(tmp_path, capsys):
-    """The web image runs `cairn validate && cairn all` against an empty document root.
-
-    A withdrawn release has no record and no files there, and that was counted as a damaged
-    record: exit 3, a false INTEGRITY CHECK FAILED, and every image build after the first
-    withdrawal failed.
-    """
+def _with_a_withdrawn_release() -> str:
+    """demo with v1.0.0 withdrawn and a served v1.1.0 as the line's latest, which validation
+    requires: a major line's latest may not be withdrawn."""
     manifest = MANIFEST.replace("latest: 1.0.0", "latest: 1.1.0") + (
         "  - version: 1.1.0\n"
         "    lifecycle: published\n"
@@ -101,7 +97,17 @@ def test_the_image_build_survives_a_withdrawn_release(tmp_path, capsys):
     )
     manifest = manifest.replace("ref: v1.0.0\n", "ref: v1.0.0\n    served: false\n", 1)
     assert manifest.count("served: false") == 1
-    root = workspace(tmp_path / "ws", {"demo": manifest})
+    return manifest
+
+
+def test_the_image_build_survives_a_withdrawn_release(tmp_path, capsys):
+    """The web image runs `cairn validate && cairn all` against an empty document root.
+
+    A withdrawn release has no record and no files there, and that was counted as a damaged
+    record: exit 3, a false INTEGRITY CHECK FAILED, and every image build after the first
+    withdrawal failed.
+    """
+    root = workspace(tmp_path / "ws", {"demo": _with_a_withdrawn_release()})
     requested: list[str] = []
 
     class RefusesTheWithdrawnRelease(FakeClient):
@@ -251,6 +257,21 @@ def test_a_run_where_nothing_succeeded_is_not_a_verification(tmp_path):
     _publish(root)
 
     assert _sync(root, "--verify", upstream=b"RETAGGED") == EXIT_NOTHING_SUCCEEDED
+
+
+def test_a_withdrawn_release_does_not_make_a_verify_that_read_nothing_count(tmp_path, capsys):
+    """The same pass with a withdrawn release beside the served one. The withdrawn release is
+    never read, yet it counted as the one success, so the run exited 4: the loop stamped a
+    verification that had read nothing and skipped the next one for 24 hours."""
+    root = workspace(tmp_path / "ws", {"demo": _with_a_withdrawn_release()})
+    _publish(root)
+
+    rc = _sync(root, "--verify", upstream=b"RETAGGED")
+    captured = capsys.readouterr()
+    print(captured.out, captured.err, sep="\n")
+
+    assert "FROZEN VERSION CHANGED" in captured.err, "premise: the served release was refused"
+    assert rc == EXIT_NOTHING_SUCCEEDED, f"exited {rc}, which sync-loop.sh stamps as a verification"
 
 
 def test_exit_codes_are_distinct():

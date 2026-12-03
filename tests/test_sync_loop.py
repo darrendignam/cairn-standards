@@ -208,6 +208,21 @@ def test_a_sync_that_did_not_finish_is_not_stamped(tmp_path):
     assert not (tmp_path / "conf" / ".cairn-last-verify").exists()
 
 
+def test_a_pass_where_nothing_succeeded_is_not_stamped(tmp_path):
+    """cairn exits 5 when every publication a verify pass had to read failed, and this is the
+    half of that contract that withholds the stamp. Nothing pinned it, and cairn's side was
+    already wrong once: a withdrawn release counted as a success, the run exited 4 instead, and
+    a pass that read nothing was stamped and suppressed the next verify for 24 hours."""
+    from cairn.cli import EXIT_NOTHING_SUCCEEDED
+
+    log = _run_cycles(tmp_path, sync_rc=EXIT_NOTHING_SUCCEEDED)
+    print(log)
+
+    assert "nothing was verified" in log
+    assert "cycle FAILED" in log
+    assert not (tmp_path / "conf" / ".cairn-last-verify").exists(), "a pass that read nothing was stamped"
+
+
 def test_an_unfinished_sync_and_a_failed_build_are_both_reported(tmp_path):
     """run_once answers two questions in one value, and a first attempt at that encoded them
     arithmetically: CYCLE_RAN plus the build penalty collided with CYCLE_INCOMPLETE, so an

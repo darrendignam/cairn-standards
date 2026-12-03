@@ -27,7 +27,7 @@ EXIT_OK = 0
 EXIT_INCOMPLETE = 1
 EXIT_ATTENTION = 3       # ran to the end; something happened an operator must see
 EXIT_STANDARD_FAILED = 4  # ran to the end; one or more standards failed
-EXIT_NOTHING_SUCCEEDED = 5  # ran to the end; every publication failed, so nothing was checked
+EXIT_NOTHING_SUCCEEDED = 5  # ran to the end; every publication it had to read failed, so nothing was checked
 
 # `cairn validate` is a gate rather than a daemon step: it passes or it refuses, and a
 # refusal is a finding, not a crash. It shares 1 because both mean "do not proceed" and
@@ -190,6 +190,14 @@ def cmd_sync(args, standards=None) -> int:
             f"  affected, but that metadata was damaged on the volume.",
             file=sys.stderr,
         )
+    if stats.rebuilt_from_files:
+        print(
+            f"\n{Marker.INTEGRITY_CHECK_FAILED}: {stats.rebuilt_from_files} published publication(s) had lost their provenance record\n"
+            f"  while their files stayed on the volume. Upstream serves the same bytes, so the files\n"
+            f"  were kept and the record was rebuilt from them, but its fetch times now date from this\n"
+            f"  cycle and something deleted a file that nothing should delete.",
+            file=sys.stderr,
+        )
     if stats.withdrawn_unrecorded:
         print(
             f"\n{Marker.INTEGRITY_CHECK_FAILED}: {stats.withdrawn_unrecorded} withdrawn publication(s) have files on\n"
@@ -232,7 +240,7 @@ def cmd_sync(args, standards=None) -> int:
     # standard went to `lifecycle: published`, no image could be built again, on every build
     # rather than only the promotion one. It is still reported: the marker reaches the log,
     # which is where an operator who promoted nothing finds out a release directory was lost.
-    if stats.restored or stats.recovered or stats.withdrawn_unrecorded or stats.unreadable:
+    if stats.restored or stats.recovered or stats.rebuilt_from_files or stats.withdrawn_unrecorded or stats.unreadable:
         return EXIT_ATTENTION
     return EXIT_OK
 

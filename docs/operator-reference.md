@@ -19,7 +19,7 @@ whether it found anything.
 | 1 | did not finish: unloadable manifest, unhandled fault, killed |
 | 3 | ran to the end, and something needs an operator |
 | 4 | ran to the end, and one or more standards failed |
-| 5 | ran to the end, and *every publication it attempted* failed, so nothing was checked |
+| 5 | ran to the end, and *every publication it had to read* failed, so nothing was checked |
 
 That distinction is what the verify stamp is written from. A pass that finished counts as a
 verification even if it reported problems, so one persistently failing standard cannot make
@@ -30,6 +30,19 @@ Nor is 5. A pass in which every publication failed re-read nothing, so recording
 verification would suppress the next attempt for a full interval. The unit is the publication -
 a release or a rules revision - not the standard: a standard with one rotted release and two
 good ones did read two of them, and counting standards reported that as having checked nothing.
+
+Withdrawn publications are not counted either way. The syncer reads nothing for them on any
+pass, so one cannot be what made a pass a verification: counted as a success, a single
+withdrawn release turned a verify pass in which upstream was down for everything else into a 4,
+which was stamped and skipped the next verify for 24 hours. The same rule applies to
+`--dry-run`. A withdrawn publication that fails on its own record (`PROVENANCE UNREADABLE`, say)
+still fails its standard; it just does not count towards 5.
+
+A run with nothing to read at all, because every publication in it is withdrawn, is not 5
+either: it exits 0, or 3 if one of them has files but no record, and the loop stamps it like any
+finished pass. Withholding that stamp would buy nothing, since the next verify would read
+nothing more. The manifests cannot express this state for a whole standard, because a major
+line's `latest` has to be served.
 
 The table is `cairn sync` only. `cairn validate` is a gate rather than a step in a loop: it
 exits 0 or refuses with 1, and a refusal there is a finding, not a crash.
@@ -146,14 +159,26 @@ Service is restored automatically where it can be.
 
 **`INTEGRITY CHECK FAILED`** - one of: a standard could not be verified; a served file did not
 match its recorded checksum and was rewritten from upstream; a published file had vanished and
-was restored; a draft's damaged provenance was rebuilt; or a withdrawn publication has files on
-the volume but no provenance record. That last one changes nothing (its URLs answer 410) and
-is resolved by setting `served: true`, which restores the record or refuses the files. A
-withdrawn publication with neither files nor a record is normal on any fresh volume or image
-build, and is only logged. Where a repair happened the published
-bytes are correct again and service needs no action - but something wrote to files nothing
-should be writing to, and that is worth understanding before it reaches a file whose upstream is
-gone.
+was restored; a draft's damaged provenance was rebuilt; a published publication lost its
+`provenance.json` while its files stayed, and the record was rebuilt from those files because
+upstream still serves the same bytes; or a withdrawn publication has files on the volume but no
+provenance record.
+
+The lost record is rebuilt only when every file is present and matches upstream, so nothing
+published changed; a file that is missing or disagrees is refused as
+`UNVERIFIABLE PUBLISHED FILE` instead. What is gone for good is the original record: the rebuilt
+one dates its fetch times from that cycle and records the commit the ref resolves to now. If you
+have a backup of the old `provenance.json`, compare the checksums.
+
+The withdrawn case changes nothing (its URLs answer 410) and is resolved by setting
+`served: true`, which restores the record or refuses the files; a restored record is reported
+once more, as the lost-record case above. A withdrawn publication with neither files nor a
+record is normal on any fresh volume or image build, and is only logged. A published one whose
+whole directory is gone is republished from its pinned ref and reported as `VERSION PUBLISHED`.
+
+Where a repair happened the published bytes are correct again and service needs no action -
+but something wrote to files nothing should be writing to, and that is worth understanding
+before it reaches a file whose upstream is gone.
 
 **`CORRUPTED FILE(S) RESTORED`** and **`DAMAGED RECORD(S) REBUILT`** - the same two repairs,
 counted on the one-line summary `cairn sync` prints on stdout, where the `INTEGRITY CHECK
