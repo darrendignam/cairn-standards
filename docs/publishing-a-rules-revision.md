@@ -76,7 +76,7 @@ rules:
 
 Every field means exactly what it means on a release, and the same rules apply: `lifecycle` is
 one-way, `served: false` withdraws without un-publishing, a published revision must pin its own
-`ref`, and per-artifact `ref` overrides the revision's.
+`ref`, per-artifact `ref` overrides the revision's, and `maturity` is refused on a draft.
 
 Three fields are specific to this track:
 

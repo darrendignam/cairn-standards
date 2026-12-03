@@ -46,7 +46,8 @@ Four things to get right:
    a string, so the unquoted form fails validation.
 
 4. **`maturity` is optional and cosmetic.** It sets the badge and has no effect on freezing or
-   serving.
+   serving. It is refused on a draft, whose badge always says `draft`, so this edit is the
+   first one that may set it.
 
 ### Check the per-artifact refs
 

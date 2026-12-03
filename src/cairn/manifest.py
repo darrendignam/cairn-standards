@@ -180,17 +180,24 @@ class Publication:
 
     @property
     def label(self) -> str:
-        """The single word shown on the page badge. Display only, never a guard.
+        """The single word on the page badge and in the catalog's `status`. Display only,
+        never a guard.
 
         Derived rather than stored so that the word on the page cannot disagree with the
         behaviour: the old `status` field was both at once, which is how `beta` came to mean
         a frozen release that an author had every reason to read as a moving one.
+
+        The lifecycle is asked before `maturity`, so a served draft can only ever read
+        `draft`. Asking `maturity` first badged `lifecycle: draft` + `maturity: stable` as
+        `stable`, and catalogued it so, while the routes were serving those bytes as a draft
+        that still follows a branch. Validation refuses that pair as well; the order here is
+        what keeps the word honest for a model that did not come through validation.
         """
         if not self.served:
             return "withdrawn"
-        if self.maturity:
-            return self.maturity
-        return "stable" if self.ever_published else "draft"
+        if not self.ever_published:
+            return "draft"
+        return self.maturity or "stable"
 
 
 @dataclass
@@ -831,6 +838,15 @@ def _semantic_checks(std: Standard, manifest_file: Path) -> list[str]:
     errors.extend(_kind_checks(std))
 
     for rel in std.publications():
+        # Refused rather than ignored, like the locator fields: on a draft `maturity` reads as
+        # though it describes the bytes, and `maturity: stable` is exactly what badged and
+        # catalogued a moving draft as stable. A draft's badge says `draft` whatever is set.
+        if rel.maturity and not rel.ever_published:
+            errors.append(
+                f"{rel.noun} {rel.slug}: maturity '{rel.maturity}' is set on a draft. A draft is "
+                f"re-fetched from a branch every cycle, so its badge and catalog status say draft; "
+                f"remove maturity and set it in the edit that publishes this {rel.noun}"
+            )
         names = [a.name for a in rel.artifacts]
         dupe_names = {n for n in names if names.count(n) > 1}
         if dupe_names:
