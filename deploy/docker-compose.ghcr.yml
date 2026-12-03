@@ -23,8 +23,8 @@
 services:
   web:
     build: !reset null
-    image: ghcr.io/openpreserve/cairn-standards/web:${CAIRN_TAG:?set CAIRN_TAG to a release version (e.g. 0.2.0), or to latest for main}
+    image: ghcr.io/openpreserve/cairn-standards/web:${CAIRN_TAG:?set CAIRN_TAG in .env to a release version (X.Y.Z), or to latest for main}
 
   syncer:
     build: !reset null
-    image: ghcr.io/openpreserve/cairn-standards/syncer:${CAIRN_TAG:?set CAIRN_TAG to a release version (e.g. 0.2.0), or to latest for main}
+    image: ghcr.io/openpreserve/cairn-standards/syncer:${CAIRN_TAG:?set CAIRN_TAG in .env to a release version (X.Y.Z), or to latest for main}
