@@ -207,9 +207,19 @@ artifact and then overwrite it with its own metadata.
 | `release-asset` | `repo`, `release_tag` (as the tag), `asset` | `ref`, `path`, `url` |
 | `url` | `url` | `repo`, `ref`, `path`, `asset`, `release_tag` |
 
-Every download, from any source, must finish within 300 seconds and stay under 256 MiB.
-A slower or larger response fails that artifact's standard for the cycle rather than
-holding up the rest of the registry.
+Every download, from any source, must finish within 300 seconds and stay under 256 MiB, and
+both limits cover the whole download: every redirect it follows and every body read on the
+way. It may follow at most 5 redirects, which leaves room beyond the two GitHub itself uses (a
+renamed repository, then a release asset's CDN host). A slower, larger or longer-redirecting
+download fails that artifact's standard for the cycle rather than holding up the rest of the
+registry.
+
+Every download, and every redirect it follows, must also come from a public internet address.
+The check is made on the address the connection actually reached, after DNS, so no host can
+steer the syncer at loopback, a private or carrier-grade NAT range, a link-local address such
+as the 169.254.169.254 cloud metadata endpoint, an IPv6 unique local address, or a multicast,
+reserved or unspecified one. A refused address fails the artifact's standard for the cycle and
+is not retried.
 
 ### DTDs are not supported yet
 

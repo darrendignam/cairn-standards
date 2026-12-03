@@ -94,8 +94,9 @@ because nothing was promised about it.
 
 **`UPSTREAM UNREACHABLE`** - only from `cairn sync --dry-run`, which is what CI runs to check
 that every declared source still answers. The manifest points somewhere that did not respond: a
-repo made private, a renamed branch, a deleted tag, or an outage. Nothing has been written, and
-a real sync would fail on the same artifacts.
+repo made private, a renamed branch, a deleted tag, an outage, or a host that is not on the
+public internet, which Cairn refuses to fetch from. Nothing has been written, and a real sync
+would fail on the same artifacts.
 
 **`VERSION PUBLISHED`** - not a failure. A publication became frozen on this cycle, so the
 write-once checks did not apply to it: on that cycle the manifest is not contradicting a

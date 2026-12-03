@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import fcntl
 import hashlib
+import ipaddress
 import os
 import re
 import tempfile
@@ -90,67 +91,191 @@ def _drop_foreign_authorization(request: httpx.Request) -> None:
         request.headers.pop("Authorization", None)
 
 
-# Bounds on one response. httpx's timeout applies to each read, so an upstream that sends a
-# byte every 29 seconds never trips it, and the whole body is held in memory: either way one
-# hostile or broken `from: url` host could stall the single-threaded sync loop indefinitely.
+# Bounds on one fetch: a request, every redirect it follows, and every body read on the way.
+# httpx's timeout applies to each read, so an upstream that sends a byte every 29 seconds never
+# trips it, and the whole body is held in memory: either way one hostile or broken `from: url`
+# host could stall the single-threaded sync loop indefinitely.
 MAX_RESPONSE_BYTES = 256 * 1024 * 1024
 RESPONSE_DEADLINE_SECONDS = 300.0
+
+# GitHub's own redirects take at most two: a renamed repository's 301, then a release asset's
+# 302 to its CDN host. Five leaves room for an http-to-https upgrade and a canonical host on a
+# `from: url` source. httpx's default of twenty is a browser's allowance, and a chain that long
+# is a loop or a host spending the fetch's budget on purpose.
+MAX_REDIRECTS = 5
 
 
 class ResponseTooLarge(httpx.TransportError):
     """A response declared, or delivered, more bytes than any artifact Cairn serves should have."""
 
 
-class _BoundedStream(httpx.SyncByteStream):
-    def __init__(self, inner: httpx.SyncByteStream, request: httpx.Request, deadline: float, clock) -> None:
-        self._inner = inner
-        self._request = request
+class NonPublicAddress(httpx.TransportError):
+    """A response came from an address off the public internet, or one the transport did not report.
+
+    A manifest names its `from: url` hosts freely and any upstream can redirect, so without this
+    a host could point the syncer at loopback, the private network around it or a cloud metadata
+    endpoint, and Cairn would publish whatever answered at a public URL on every cycle.
+    """
+
+
+# IPv6 spellings of an IPv4 address, judged as the address they reach. A dual-stack socket
+# connects to an IPv4-mapped address over IPv4, so `::ffff:127.0.0.1` is loopback, and a NAT64
+# gateway translates its well-known prefix to the IPv4 address in the last 32 bits.
+_IPV4_CARRYING_NETWORKS = (
+    ipaddress.IPv6Network("::ffff:0:0/96"),
+    ipaddress.IPv6Network("64:ff9b::/96"),
+)
+
+
+def is_public_address(address: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    """Whether *address* is on the public internet rather than anywhere near the syncer.
+
+    `is_global` alone is not the test. Python counts multicast and IPv6 site-local addresses as
+    global, and both IPv6 forms above fall inside the reserved `::/8`, which would refuse every
+    public address reached through them.
+    """
+    if isinstance(address, ipaddress.IPv6Address):
+        if any(address in network for network in _IPV4_CARRYING_NETWORKS):
+            return is_public_address(ipaddress.IPv4Address(int(address) & 0xFFFF_FFFF))
+        if address.is_site_local:
+            return False
+    return address.is_global and not (address.is_multicast or address.is_reserved)
+
+
+def _peer_address(response: httpx.Response) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
+    """The address the socket behind *response* is connected to, or None if it cannot be told.
+
+    Taken from the connection rather than from a lookup of the URL's host, because a lookup made
+    to check the name is not the one made to connect: a hostile DNS server answers the first
+    with a public address and the second with 127.0.0.1.
+    """
+    stream = response.extensions.get("network_stream")
+    try:
+        peer = stream.get_extra_info("server_addr") if stream is not None else None
+        return ipaddress.ip_address(peer[0]) if peer else None
+    except (OSError, ValueError):
+        return None
+
+
+_BUDGET_EXTENSION = "cairn.fetch_budget"
+
+
+class _FetchBudget:
+    """The time and bytes left to one fetch, shared by every hop of its redirect chain.
+
+    One per request, not per hop. httpx calls the transport once per hop, and bounds set there
+    restarted with every redirect: a chain of twenty slow hops held the loop for over an hour
+    against a documented five minutes, each hop free to add MAX_RESPONSE_BYTES to the response
+    history held in memory. The transport stores the budget in the request's extensions, which
+    httpx copies onto the request it builds for each redirect, so every hop draws on the same one.
+
+    A retry is a new request with a budget of its own. Only an attempt that failed fast is
+    retried, so retrying adds seconds to a fetch, not another five minutes.
+
+    It is checked as body bytes arrive and as each body ends. A hop's response headers are not
+    seen arriving, so they are bounded only by httpx's per-read timeout: a host dripping header
+    bytes is stopped at the first check after the headers complete, not at the deadline.
+    """
+
+    def __init__(self, deadline: float, clock) -> None:
         self._deadline = deadline
         self._clock = clock
+        self._received = 0
+
+    def admit(self, declared: str, request: httpx.Request) -> None:
+        remaining = MAX_RESPONSE_BYTES - self._received
+        if declared.isdigit() and int(declared) > remaining:
+            raise ResponseTooLarge(
+                f"response declares {declared} bytes, more than the {remaining} left to this download",
+                request=request,
+            )
+
+    def spend(self, size: int, request: httpx.Request) -> None:
+        self._received += size
+        if self._received > MAX_RESPONSE_BYTES:
+            raise ResponseTooLarge(f"download passed {MAX_RESPONSE_BYTES} bytes", request=request)
+        self.check_deadline(request)
+
+    def check_deadline(self, request: httpx.Request) -> None:
+        if self._clock() > self._deadline:
+            raise httpx.ReadTimeout(
+                f"download took longer than {RESPONSE_DEADLINE_SECONDS:.0f}s", request=request
+            )
+
+
+class _BoundedStream(httpx.SyncByteStream):
+    def __init__(self, inner: httpx.SyncByteStream, request: httpx.Request, budget: _FetchBudget) -> None:
+        self._inner = inner
+        self._request = request
+        self._budget = budget
 
     def __iter__(self):
-        received = 0
         for chunk in self._inner:
-            received += len(chunk)
-            if received > MAX_RESPONSE_BYTES:
-                raise ResponseTooLarge(
-                    f"response passed {MAX_RESPONSE_BYTES} bytes", request=self._request
-                )
-            if self._clock() > self._deadline:
-                raise httpx.ReadTimeout(
-                    f"response took longer than {RESPONSE_DEADLINE_SECONDS:.0f}s", request=self._request
-                )
+            self._budget.spend(len(chunk), self._request)
             yield chunk
+        # A redirect often has no body at all, so without this a hop whose headers arrived after
+        # the deadline would still be followed. httpx reads each redirect's body before following
+        # it, which makes this the check that stops a new hop starting once time is up.
+        self._budget.check_deadline(self._request)
 
     def close(self) -> None:
         self._inner.close()
 
 
 class _BoundedTransport(httpx.BaseTransport):
-    """Applies MAX_RESPONSE_BYTES and RESPONSE_DEADLINE_SECONDS to every response, hop by hop."""
+    """Applies the address policy to every hop, and one _FetchBudget to the fetch as a whole.
 
-    def __init__(self, inner: httpx.BaseTransport, clock=time.monotonic) -> None:
+    httpx calls a transport once per redirect hop, so every hop's address is checked, after the
+    response headers arrive and before its body is read or its redirect followed.
+    """
+
+    def __init__(
+        self, inner: httpx.BaseTransport, clock=time.monotonic, address_allowed=is_public_address
+    ) -> None:
         self._inner = inner
         self._clock = clock
+        self._address_allowed = address_allowed
 
     def handle_request(self, request: httpx.Request) -> httpx.Response:
-        deadline = self._clock() + RESPONSE_DEADLINE_SECONDS
+        budget = request.extensions.get(_BUDGET_EXTENSION)
+        if budget is None:
+            budget = _FetchBudget(self._clock() + RESPONSE_DEADLINE_SECONDS, self._clock)
+            request.extensions[_BUDGET_EXTENSION] = budget
         response = self._inner.handle_request(request)
-        declared = response.headers.get("Content-Length", "")
-        if declared.isdigit() and int(declared) > MAX_RESPONSE_BYTES:
+        try:
+            self._admit(request, response, budget)
+        except httpx.TransportError:
             response.close()
-            raise ResponseTooLarge(
-                f"response declares {declared} bytes, more than {MAX_RESPONSE_BYTES}", request=request
-            )
-        response.stream = _BoundedStream(response.stream, request, deadline, self._clock)
+            raise
+        response.stream = _BoundedStream(response.stream, request, budget)
         return response
+
+    def _admit(self, request: httpx.Request, response: httpx.Response, budget: _FetchBudget) -> None:
+        address = _peer_address(response)
+        if address is None:
+            # Refused rather than waved through: a dependency upgrade that stopped reporting the
+            # peer would otherwise switch this check off without a single failing fetch.
+            raise NonPublicAddress(
+                f"{request.url.host} answered from an address the transport did not report",
+                request=request,
+            )
+        if not self._address_allowed(address):
+            raise NonPublicAddress(
+                f"{request.url.host} answered from {address}, which is not a public address",
+                request=request,
+            )
+        budget.admit(response.headers.get("Content-Length", ""), request)
 
     def close(self) -> None:
         self._inner.close()
 
 
 def http_client(transport: httpx.BaseTransport | None = None) -> httpx.Client:
-    """An HTTP client with our UA, sending GITHUB_TOKEN (or GH_TOKEN) to GitHub hosts only."""
+    """An HTTP client with our UA, sending GITHUB_TOKEN (or GH_TOKEN) to GitHub hosts only.
+
+    Fetches only from public addresses, on every hop. Passing a *transport* replaces the network
+    but not that check, so a test transport has to say which address answered.
+    """
     token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
     return httpx.Client(
         headers={"User-Agent": USER_AGENT},
@@ -158,6 +283,7 @@ def http_client(transport: httpx.BaseTransport | None = None) -> httpx.Client:
         event_hooks={"request": [_drop_foreign_authorization]},
         timeout=30.0,
         follow_redirects=True,
+        max_redirects=MAX_REDIRECTS,
         transport=_BoundedTransport(transport or httpx.HTTPTransport()),
     )
 
