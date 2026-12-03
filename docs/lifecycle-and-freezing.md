@@ -94,7 +94,8 @@ In two places, on purpose.
 against the branch you are merging into and refuses any edit that would break a published URL.
 This is where a violation should be caught, because the person who can fix it is looking at it.
 CI runs it twice: once with the pull request's own Cairn, and once with the base branch's,
-installed separately, so a pull request that also edits the check cannot pass itself.
+installed separately from the base branch's own hash-locked `requirements.lock`, so a pull
+request that also edits the check cannot pass itself.
 
 Both read the manifest schema from the pull request's checkout, deliberately, so that one change
 can add a manifest field and use it. That does not let a pull request relax a rule by editing

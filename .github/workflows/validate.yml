@@ -112,9 +112,19 @@ jobs:
       # request that adds it. A pull request that changes the manifest format can fail here
       # because the base's model code does not know the new shape; that is a change to the gate
       # itself, and needs a maintainer's review either way.
+      #
+      # The base's Cairn reads the manifest schema from the pull request's checkout, so that one
+      # change can add a field and use it. That is safe because the schema is shape only: every
+      # rule that decides freezing, routing or safety is enforced in the base's code.
+      #
+      # Hash-locked like every other install here, and from the base branch's own lock: a plain
+      # `pip install /tmp/baseline` resolved the base's dependencies afresh from PyPI on every
+      # run, so the one copy of the gate a pull request cannot touch ran on whatever happened to
+      # be newest. The lock carries setuptools, which --no-build-isolation builds with.
       - name: Write-once check with the base branch's Cairn
         if: github.event_name == 'pull_request'
         run: |
           python -m venv /tmp/base-cairn
-          /tmp/base-cairn/bin/pip install --quiet /tmp/baseline
+          /tmp/base-cairn/bin/pip install --quiet --require-hashes -r /tmp/baseline/requirements.lock
+          /tmp/base-cairn/bin/pip install --quiet --no-deps --no-build-isolation /tmp/baseline
           /tmp/base-cairn/bin/cairn validate --baseline /tmp/baseline
