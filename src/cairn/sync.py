@@ -56,9 +56,6 @@ from .util import (
     sha256_hex,
 )
 
-# Written into a publication's directory by something other than the artifact loop: the
-# render's page for it, and this module's own metadata. Never candidates for reaping.
-
 
 class SyncError(Exception):
     pass
