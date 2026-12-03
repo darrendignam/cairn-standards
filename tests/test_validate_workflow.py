@@ -1,8 +1,9 @@
 """The pull-request gate is part of what it guards, so its workflow is held to its own claims.
 
 Both write-once steps run on a checkout the pull request controls. The second exists so that a
-pull request cannot decide its own verdict, and that only holds while nothing the pull request
-can influence reaches the code running it: not a dependency resolved fresh from PyPI.
+pull request cannot decide its own verdict, and that only holds while nothing outside review
+reaches the code running it: not a dependency resolved fresh from PyPI, and not an event value
+pasted into a script as shell source.
 """
 
 from __future__ import annotations
@@ -30,6 +31,23 @@ def _step(name: str) -> dict:
 
 def _pip_installs(script: str) -> list[str]:
     return re.findall(r"pip install [^\n]*", script)
+
+
+def test_no_run_script_interpolates_an_expression():
+    """`${{ }}` is substituted into the script text before the shell parses it, so a value from
+    the event becomes shell source. `github.base_ref` was pasted into `git worktree add`; every
+    such value goes through `env:` and is quoted where it is used."""
+    for step in _steps():
+        run = step.get("run", "")
+        print(f"{step.get('name', '(unnamed)')}: {'${{' in run}")
+        assert "${{" not in run, f"step {step.get('name')!r} interpolates an expression into its script"
+
+
+def test_the_base_ref_reaches_git_through_the_environment():
+    step = _step("Write-once check against the base branch")
+    print(step)
+    assert step.get("env", {}).get("BASE_REF") == "${{ github.base_ref }}", step.get("env")
+    assert 'git worktree add /tmp/baseline "origin/$BASE_REF"' in step["run"], step["run"]
 
 
 def test_every_pip_install_in_the_workflow_is_hash_locked():

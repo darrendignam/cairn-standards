@@ -99,10 +99,15 @@ jobs:
       #
       # It cannot span a manifest format change: the baseline worktree is validated against the
       # schema it carries and then built by this revision's model code.
+      #
+      # The branch name arrives through the environment. An expression inside `run:` is pasted
+      # into the script text before the shell parses it, so the value would be shell source.
       - name: Write-once check against the base branch
         if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
         run: |
-          git worktree add /tmp/baseline "origin/${{ github.base_ref }}"
+          git worktree add /tmp/baseline "origin/$BASE_REF"
           cairn validate --baseline /tmp/baseline
 
       # The step above runs this pull request's own compare_to_baseline, so a pull request that
