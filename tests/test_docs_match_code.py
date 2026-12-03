@@ -26,6 +26,7 @@ import re
 from pathlib import Path
 
 import pytest
+import yaml
 
 from cairn import cli
 from cairn.config import find_root
@@ -400,3 +401,17 @@ def test_the_docs_agree_with_the_exit_code_a_publication_actually_returns():
         for line in doc.read_text(encoding="utf-8").splitlines():
             if "VERSION PUBLISHED" in line and "exit" in line:
                 assert f"exits {EXIT_ATTENTION}" not in line, f"{doc.name}: {line.strip()}"
+
+
+def test_the_documented_chown_can_change_an_owner():
+    """`docker compose run` takes the service's settings, and the syncer drops every capability,
+    so the recovery command for volumes a root syncer wrote fails with `Operation not
+    permitted` - even as root - unless it adds back the one capability chown uses."""
+    syncer = yaml.safe_load((ROOT / "deploy" / "docker-compose.yml").read_text(encoding="utf-8"))["services"]["syncer"]
+    dropped = set(syncer.get("cap_drop") or [])
+    commands = [line.strip() for line in _runbook_text().splitlines() if "--entrypoint chown" in line]
+    print(f"syncer drops {sorted(dropped)}; documented: {commands}")
+    assert commands, "the runbook no longer says how to hand root-owned volumes to the syncer"
+    if dropped & {"ALL", "CHOWN"}:
+        for command in commands:
+            assert "--cap-add CHOWN" in command, f"this cannot change an owner: {command}"

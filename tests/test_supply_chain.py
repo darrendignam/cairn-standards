@@ -4,6 +4,8 @@ Each pin is a promise that a rebuild produces what was reviewed. These tests kee
 from eroding one convenient edit at a time: a tag-pinned action is mutable code running with the
 publish job's token, and a floating image tag changes production on a restart with no commit to
 show for it.
+
+The same goes for what the containers may do once running.
 """
 
 from __future__ import annotations
@@ -20,6 +22,8 @@ from packaging.utils import canonicalize_name
 REPO_ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = sorted((REPO_ROOT / ".github" / "workflows").glob("*.yml"))
 COMPOSE_FILES = sorted((REPO_ROOT / "deploy").glob("docker-compose*.yml"))
+BASE_COMPOSE = REPO_ROOT / "deploy" / "docker-compose.yml"
+OVERLAYS = [compose for compose in COMPOSE_FILES if compose != BASE_COMPOSE]
 
 # A full commit SHA, then the release it was taken from, which is what Dependabot reads and
 # rewrites when it proposes the next one.
@@ -38,6 +42,11 @@ def _steps_using(workflow: Path) -> list[tuple[str, str]]:
     return _USES.findall(workflow.read_text(encoding="utf-8"))
 
 
+def _services(compose: Path) -> dict[str, dict]:
+    loaded = yaml.load(compose.read_text(encoding="utf-8"), Loader=_ComposeLoader) or {}
+    return {name: service or {} for name, service in (loaded.get("services") or {}).items()}
+
+
 @pytest.mark.parametrize("workflow", WORKFLOWS, ids=lambda p: p.name)
 def test_every_action_is_pinned_to_a_commit(workflow):
     used = _steps_using(workflow)
@@ -54,15 +63,92 @@ def test_every_action_is_pinned_to_a_commit(workflow):
 def test_no_service_floats_on_a_registry_tag(compose):
     """An image built from this checkout is pinned by the commit; one the operator names through
     a variable (CAIRN_TAG) is pinned in their .env. Anything else must carry its own version."""
-    loaded = yaml.load(compose.read_text(encoding="utf-8"), Loader=_ComposeLoader) or {}
-    for name, service in (loaded.get("services") or {}).items():
-        image = (service or {}).get("image", "")
+    for name, service in _services(compose).items():
+        image = service.get("image", "")
         print(f"{compose.name}: {name} -> {image or '(built here)'}")
-        if not image or (service or {}).get("build") or "${" in image:
+        if not image or service.get("build") or "${" in image:
             continue
         assert not image.endswith(":latest") and ":" in image.rsplit("/", 1)[-1], (
             f"{compose.name}: {name} runs {image}, which changes underneath a restart"
         )
+
+
+# --- what the containers may do ----------------------------------------------------------------
+
+# What each service gets back after dropping every capability, and nothing more or less. Each
+# was confirmed by starting the container on fresh volumes without it (reasons beside them in
+# docker-compose.yml). Without CHOWN, SETUID or SETGID web serves nothing; without DAC_OVERRIDE
+# it cannot seed a fresh volume, and without FOWNER that seed logs an error for every file -
+# both on the one start nobody watches. Any capability more is one a compromised process keeps
+# for the container's whole life.
+CAPABILITIES_NEEDED = {
+    "web": {"CHOWN", "DAC_OVERRIDE", "FOWNER", "SETGID", "SETUID"},
+    "syncer": set(),
+    "cloudflared": set(),
+}
+
+# The keys through which an overlay could change what a container may do.
+PRIVILEGE_KEYS = {"cap_add", "cap_drop", "security_opt", "read_only", "tmpfs", "privileged", "user"}
+
+# nginx.conf does not set nginx's temp directories: they are compiled into the nginx image, all
+# under this one.
+NGINX_TEMP_ROOT = "/var/cache/nginx"
+
+
+@pytest.mark.parametrize("name", sorted(_services(BASE_COMPOSE)))
+def test_every_service_keeps_only_the_capabilities_it_uses(name):
+    """Docker's default set includes NET_RAW, MKNOD and SETFCAP, which nothing here uses.
+    `no-new-privileges` keeps a setuid binary (the syncer image has su and mount) from granting
+    back what was dropped."""
+    service = _services(BASE_COMPOSE)[name]
+    kept = set(service.get("cap_add") or [])
+    print(f"{name}: cap_drop={service.get('cap_drop')} cap_add={sorted(kept)} "
+          f"security_opt={service.get('security_opt')}")
+    assert name in CAPABILITIES_NEEDED, f"{name} is a new service: decide which capabilities it needs"
+    assert service.get("cap_drop") == ["ALL"], f"{name} keeps Docker's default capabilities"
+    assert kept == CAPABILITIES_NEEDED[name], (
+        f"{name} adds back {sorted(kept)}, but needs exactly {sorted(CAPABILITIES_NEEDED[name])}"
+    )
+    assert "no-new-privileges:true" in (service.get("security_opt") or []), (
+        f"{name} lets a setuid binary regain privileges"
+    )
+
+
+@pytest.mark.parametrize("name", ["web", "syncer"])
+def test_the_images_cairn_builds_run_read_only(name):
+    """Both write only to their volumes, so a writable image layer is room for a compromised
+    process to change the code the container runs, and nothing else."""
+    service = _services(BASE_COMPOSE)[name]
+    print(f"{name}: read_only={service.get('read_only')} tmpfs={service.get('tmpfs')}")
+    assert service.get("read_only") is True, f"{name} runs on a writable image"
+
+
+def test_nginx_writes_only_where_the_web_service_gives_it_memory():
+    """On a read-only image, nginx refuses to start if its pid file or a temp directory lands
+    anywhere else, and the pid path is set in a different file from the mounts."""
+    mounts = [entry.split(":", 1)[0].rstrip("/") for entry in _services(BASE_COMPOSE)["web"].get("tmpfs") or []]
+    conf = (REPO_ROOT / "deploy" / "nginx.conf").read_text(encoding="utf-8")
+    pid = re.search(r"^\s*pid\s+([^\s;]+);", conf, re.M)
+    assert pid, "nginx.conf no longer sets a pid path"
+    temp_paths = re.findall(r"^\s*\w+_temp_path\s+([^\s;]+)", conf, re.M) or [f"{NGINX_TEMP_ROOT}/client_temp"]
+    # /var/run is a symlink to /run in the nginx alpine image, and a tmpfs is mounted on the target.
+    written = [re.sub(r"\A/var/run/", "/run/", pid.group(1)), *temp_paths]
+    print(f"tmpfs mounts {mounts}; nginx writes {written}")
+    for path in written:
+        assert any(path.startswith(f"{mount}/") for mount in mounts), (
+            f"nginx writes {path}, which is on the read-only image"
+        )
+
+
+@pytest.mark.parametrize("compose", OVERLAYS, ids=lambda p: p.name)
+def test_no_overlay_changes_what_a_container_may_do(compose):
+    """Every supported deployment is the base file plus overlays. Compose lets an overlay's
+    scalars win and appends its lists, so an overlay is where the settings above could be undone
+    without the base file, or these tests, showing it."""
+    for name, service in _services(compose).items():
+        touched = sorted(PRIVILEGE_KEYS & set(service))
+        print(f"{compose.name}: {name} sets {touched or 'none of them'}")
+        assert not touched, f"{compose.name}: {name} sets {touched}; set them in docker-compose.yml"
 
 
 # --- the Python dependency locks ---------------------------------------------------------------

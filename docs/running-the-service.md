@@ -101,10 +101,12 @@ Two cases need one command, run once:
   after starting the new syncer (it logs `VOLUME NOT WRITABLE` and skips cycles until then):
 
   ```bash
-  docker compose run --rm --no-deps --user 0 --entrypoint chown syncer -R 10001:10001 /data/site /data/conf
+  docker compose run --rm --no-deps --user 0 --cap-add CHOWN --entrypoint chown syncer -R 10001:10001 /data/site /data/conf
   ```
 
-  Add the `repo_data` mount point (`/repo`) to the list in git-pull mode.
+  Add the `repo_data` mount point (`/repo`) to the list in git-pull mode. `--cap-add CHOWN` is
+  needed because the service drops every capability (see below), and without it even root
+  cannot change an owner.
 - **A host directory bind-mounted in place of a volume**: `chown -R 10001:10001` it on the host.
 
 A bind-mounted manifests checkout only has to be readable by uid 10001; it is never written.
@@ -112,13 +114,31 @@ A bind-mounted manifests checkout only has to be readable by uid 10001; it is ne
 `docker compose exec syncer cairn ...` runs as the same user, so a manual run cannot leave
 files the loop is unable to replace.
 
+## What the containers may do
+
+Every service runs with `no-new-privileges` and drops every Linux capability, and web and
+syncer run on a read-only image. `deploy/docker-compose.yml` says why each setting is safe.
+
+- **syncer** needs no capability and writes only to its volumes. In git-pull mode the
+  `repo_data` volume is therefore required: the clone has nowhere else to go, and every cycle
+  fails until it is mounted.
+- **web** gets back the five capabilities its root entrypoint and nginx's master use, and keeps
+  nginx's pid file and temp directories in memory.
+- **cloudflared** needs no capability either. Its image stays writable, because nothing has yet
+  shown that a connected tunnel writes nothing.
+
+`docker compose run` inherits all of this, which is why the chown above adds back the one
+capability it needs.
+
 ## Docker version
 
 Docker Engine 20.10.10 or later. The images are Debian 13 and Alpine based, and earlier engines'
 default seccomp profile refuses system calls their C libraries use (`clone3`, `faccessat2`): the
 syncer cannot start threads, and image builds on that host fail in `apt-get`. On an older engine,
 build the images elsewhere and give only the syncer `security_opt: [seccomp:unconfined]` in a
-`docker-compose.override.yml`, until the engine can be upgraded.
+`docker-compose.override.yml`, until the engine can be upgraded. Compose appends an override's
+`security_opt` to the base file's rather than replacing it, so `no-new-privileges` stays on;
+`docker compose config` shows both.
 
 ## A `GITHUB_TOKEN` is optional but recommended
 
