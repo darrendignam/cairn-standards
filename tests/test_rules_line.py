@@ -24,7 +24,7 @@ from unittest import mock
 import pytest
 from fakes import FakeClient, workspace
 
-from cairn.config import site_dir
+from cairn.config import nginx_routes_path, site_dir
 from cairn.manifest import ManifestError, compare_to_baseline, load_all
 from cairn.nginx import render_routes
 from cairn.render import render_site
@@ -608,3 +608,50 @@ def test_a_metadata_only_edit_does_not_reinstall_sha256sums(tmp_path):
     record = json.loads((sums.parent / "provenance.json").read_text())
     assert record["tested_against"] == "1.1.0", "the record was not corrected"
     assert sums.stat().st_ino == before, "SHA256SUMS was reinstalled with identical bytes"
+
+
+# --- the latest pointer follows bytes on disk, not the manifest alone --------------------------
+
+NEWER_REVISION = ONE_REVISION + """
+  - revision: "2026-10"
+    applies_to: 1
+    tested_against: 1.0.0
+    lifecycle: published
+    ref: RULES-2026-10
+    artifacts:
+      - { name: demo.sch, role: schematron, from: repo, path: schematron/demo.sch }
+"""
+
+
+def _pointer_everywhere(root: Path, standards) -> dict[str, str]:
+    """Where `latest` points, as each of the four places that state it would have it."""
+    render_site(standards, root, log=lambda *a: None)
+    site = site_dir(root)
+    routes = nginx_routes_path(root).read_text()
+    target = re.search(r"location = /demo/v1/schematron/latest \{ return 303 /demo/v1/schematron/([^;]+); \}", routes)
+    catalog = json.loads((site / "catalog.json").read_text())["standards"][0]["major_lines"][0]
+    namespace = (site / "demo" / "_ns" / "v1.xhtml").read_text()
+    current = re.search(r'<a href="/demo/v1/schematron/([^"]+)">', namespace.split("rules_latest")[0])
+    return {
+        "routes": target.group(1) if target else None,
+        "catalog": catalog.get("rules_latest"),
+        "namespace": current.group(1) if current else None,
+    }
+
+
+def test_a_merged_revision_takes_latest_only_once_its_bytes_are_on_disk(tmp_path):
+    """`latest` used to be chosen from the manifest alone. A newly merged published revision
+    whose first sync had not run, or had failed, took the pointer, and every
+    `schematron/latest/...` citation redirected to a 404 until a sync succeeded."""
+    _sync(tmp_path, ONE_REVISION, RULES_BYTES)
+    root = tmp_path / "ws"
+    (root / "standards" / "demo" / "standard.yaml").write_text(NEWER_REVISION, encoding="utf-8")
+
+    before_sync = _pointer_everywhere(root, load_all(root))
+    print("merged, not yet synced:", before_sync)
+    assert set(before_sync.values()) == {"2026-07"}, before_sync
+
+    standards, _ = _sync(tmp_path, NEWER_REVISION, RULES_BYTES)
+    after_sync = _pointer_everywhere(root, standards)
+    print("synced:", after_sync)
+    assert set(after_sync.values()) == {"2026-10"}, after_sync

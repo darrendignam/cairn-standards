@@ -376,15 +376,15 @@ def test_an_empty_workspace_does_not_unpublish_the_registry(tmp_path):
 
 
 def test_a_build_reads_each_provenance_record_once(tmp_path):
-    """Three call sites want the same record - the release page context, the namespace document
-    of a major line's latest release, and the catalog - so every build opened, decoded and
-    JSON-parsed each file three times over."""
-    import cairn.render as render_module
+    """Several call sites want the same record - the release page context, the namespace
+    document of a major line's latest release, the catalog and the routes - so every build
+    opened, decoded and JSON-parsed each file once per call site."""
+    import cairn.document_root as document_root_module
 
     root = _workspace(tmp_path, "ws")
     _publish(root)
 
-    real_read = render_module.read_text
+    real_read = document_root_module.read_text
     reads = []
 
     def counting_read(path):
@@ -392,7 +392,7 @@ def test_a_build_reads_each_provenance_record_once(tmp_path):
             reads.append(path)
         return real_read(path)
 
-    with mock.patch.object(render_module, "read_text", counting_read):
+    with mock.patch.object(document_root_module, "read_text", counting_read):
         assert main(["build", "--root", str(root)]) == EXIT_OK
 
     assert len(reads) == 1, f"provenance.json was read {len(reads)} times for one release"
