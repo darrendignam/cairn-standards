@@ -138,6 +138,11 @@ frozen one while its bytes still follow a branch. So `cairn build` generates an 
 for each draft, and the cache map is keyed on that rule's marker as well as on the URL: a draft
 is served at five minutes, like the pointers.
 
+The same rule covers a publication the manifest calls published whose bytes are not yet frozen
+on disk: until a sync has written its `provenance.json` with `lifecycle: published`, whatever
+is at its URL is still the draft's, or nothing. Without it, a publishing sync that failed would
+leave the draft's bytes cached as `immutable` for a year, in every cache that fetched them.
+
 The practical consequence for you is unchanged by that. A draft is a preview, not an address to
 hand out: its bytes change under it, and the page badge says `draft` for that reason. Advertise
 a release once it is published.
