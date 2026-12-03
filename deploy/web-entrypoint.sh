@@ -23,8 +23,10 @@ HTML_DIR=/usr/share/nginx/html
 CONF_DIR=/etc/nginx/cairn
 RELOAD_POLL="${RELOAD_POLL:-60}"
 
-# Seed from the image-baked snapshot if a freshly-created volume is empty.
-if [ -d /seed ] && [ -z "$(ls -A "$HTML_DIR" 2>/dev/null || true)" ]; then
+# Seed from the image-baked snapshot if a freshly-created volume is empty. The syncer's lock
+# file (`cairn` takes it before writing anything) does not count: a syncer that started first
+# and failed would otherwise leave a volume that is never seeded and serves nothing.
+if [ -d /seed ] && [ -z "$(ls -A "$HTML_DIR" 2>/dev/null | grep -vx '.cairn-lock' || true)" ]; then
   echo "[web] seeding $HTML_DIR from baked snapshot"
   cp -a /seed/. "$HTML_DIR"/
 fi

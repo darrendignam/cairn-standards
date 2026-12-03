@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+from contextlib import nullcontext
 from pathlib import Path
 
 from . import __version__
@@ -12,6 +13,7 @@ from .manifest import ManifestError, compare_to_baseline, load_all
 from .markers import Marker
 from .render import render_site
 from .sync import SyncError, sync_all
+from .util import exclusive_site_lock
 
 
 # Exit codes for `cairn sync`, mirrored in deploy/sync-loop.sh. That loop has to tell a run
@@ -148,14 +150,17 @@ def cmd_sync(args, standards=None) -> int:
             )
             return EXIT_INCOMPLETE
 
-    stats = sync_all(
-        standards,
-        root,
-        only=args.standard or None,
-        verify=args.verify,
-        dry_run=args.dry_run,
-        log=print,
-    )
+    # A dry run writes nothing, so it takes no lock and never waits behind the loop.
+    lock = nullcontext() if args.dry_run else exclusive_site_lock(site_dir(root))
+    with lock:
+        stats = sync_all(
+            standards,
+            root,
+            only=args.standard or None,
+            verify=args.verify,
+            dry_run=args.dry_run,
+            log=print,
+        )
     if args.dry_run:
         print(f"Dry run: {stats.planned} artifact(s) resolved, {stats.unreachable} unreachable.")
     else:
@@ -259,7 +264,8 @@ def cmd_build(args, standards=None) -> int:
     # and OSError is not what main() catches, so it escaped as a traceback and took the
     # sync's exit code with it when the two were composed by `cairn all`.
     try:
-        degraded = render_site(standards, root, log=print)
+        with exclusive_site_lock(site_dir(root)):
+            degraded = render_site(standards, root, log=print)
     except OSError as exc:
         print(f"\nERROR: the site could not be rendered: {exc}", file=sys.stderr)
         return EXIT_INCOMPLETE

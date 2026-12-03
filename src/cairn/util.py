@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import os
 import re
 import tempfile
 import time
+from contextlib import contextmanager
 from datetime import datetime
 from enum import StrEnum
 from pathlib import Path
@@ -347,6 +349,30 @@ def reap_temp_files(directory: Path) -> int:
     write-once. Best-effort, and never a reason to fail a sync.
     """
     return _reap(directory.glob(f"{TEMP_PREFIX}*"))
+
+
+# A dotfile, so nginx refuses to serve it, and not `.cairn-tmp-*`, so nothing reaps it.
+SITE_LOCK_NAME = ".cairn-lock"
+
+
+@contextmanager
+def exclusive_site_lock(site: Path, log=print):
+    """Hold the document root for one `cairn sync` or `cairn build` at a time.
+
+    The render reaps every `.cairn-tmp-*` under the root, and the sync writes through exactly
+    such files. A manual `cairn sync --standard` on the deployment's volume - which the
+    publishing runbook asks for - running while the loop rendered could lose its in-flight
+    temp file and fail mid-publication. A second run waits rather than failing, because the
+    loop's steps are short and the manual run is usually the one a person is watching.
+    """
+    site.mkdir(parents=True, exist_ok=True)
+    with open(site / SITE_LOCK_NAME, "a") as handle:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            log(f"Waiting for another cairn run to finish with {site} ...")
+            fcntl.flock(handle, fcntl.LOCK_EX)
+        yield
 
 
 def reap_temp_tree(directory: Path) -> int:

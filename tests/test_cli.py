@@ -12,10 +12,12 @@ below did exactly what it was asked.
 from __future__ import annotations
 
 import contextlib
+import fcntl
 import io
 import json
 import re
 import subprocess
+import threading
 from pathlib import Path
 from unittest import mock
 
@@ -35,7 +37,7 @@ from cairn.cli import (
 )
 from cairn.config import SITE_DIRNAME, find_root, site_dir
 from cairn.manifest import Lifecycle
-from cairn.util import PUBLISHED_MODE, sha256_hex
+from cairn.util import PUBLISHED_MODE, SITE_LOCK_NAME, exclusive_site_lock, sha256_hex
 
 ROOT = find_root(Path(__file__).resolve().parent)
 
@@ -546,3 +548,53 @@ def test_cairn_all_parses_each_manifest_once(tmp_path):
                 main(["all", "--root", str(root)])
 
     assert len(loads) == 1, f"the manifests were loaded {len(loads)} times in one cycle"
+
+
+# --- one writer at a time on the document root --------------------------------------------
+
+def test_a_second_run_waits_for_the_first(tmp_path):
+    """A manual `cairn sync` on the deployment's volume, run while the loop rendered, could have
+    its in-flight temp file reaped from under it and fail mid-publication."""
+    site = tmp_path / "document-root"
+    site.mkdir()
+    holder = open(site / SITE_LOCK_NAME, "a")
+    fcntl.flock(holder, fcntl.LOCK_EX)
+    messages: list[str] = []
+    entered = threading.Event()
+
+    def second_run():
+        with exclusive_site_lock(site, log=messages.append):
+            entered.set()
+
+    worker = threading.Thread(target=second_run)
+    worker.start()
+    try:
+        assert not entered.wait(0.3), "the second run did not wait for the lock"
+        assert any("Waiting for another cairn run" in m for m in messages), messages
+    finally:
+        holder.close()
+    worker.join(5)
+    assert entered.is_set(), "the second run never got the lock after it was released"
+
+
+@pytest.mark.parametrize("command", [["sync"], ["build"]])
+def test_writing_commands_take_the_site_lock(tmp_path, command):
+    root = _workspace(tmp_path, "ws")
+    locked: list[Path] = []
+    real = cli_module.exclusive_site_lock
+
+    def recording(site, log=print):
+        locked.append(site)
+        return real(site, log=log)
+
+    with mock.patch.object(cli_module, "exclusive_site_lock", recording), \
+            mock.patch.object(sync_module, "http_client", lambda: FakeClient(UPSTREAM)):
+        main([*command, "--root", str(root)])
+    assert locked == [site_dir(root)], locked
+
+
+def test_a_dry_run_takes_no_lock(tmp_path):
+    root = _workspace(tmp_path, "ws")
+    with mock.patch.object(cli_module, "exclusive_site_lock", side_effect=AssertionError("locked")), \
+            mock.patch.object(sync_module, "http_client", lambda: FakeClient(UPSTREAM)):
+        assert main(["sync", "--root", str(root), "--dry-run"]) == EXIT_OK
