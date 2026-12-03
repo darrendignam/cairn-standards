@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 # The syncer: our Python tooling + git, run on a loop to keep the shared volumes current.
-FROM python:3.12-slim-bullseye
+FROM python:3.12-slim-trixie
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends git ca-certificates \
