@@ -46,8 +46,31 @@ def _serve_directory() -> list[str]:
     ]
 
 
+def _frozen_on_disk(site: Path | None, std: Standard, publication: Publication) -> bool:
+    """Whether *publication*'s bytes are frozen at its URL, as far as the routes can tell.
+
+    Without the document root the manifests are taken at their word. With it, only a record
+    saying `published` counts: between a merge to published and the first sync that succeeds,
+    the files on disk are still the draft's, or are missing.
+    """
+    return site is None or published_on_disk(site, std, publication)
+
+
+def _still_moving(site: Path | None, std: Standard, publication: Publication) -> bool:
+    """Whether a served publication's bytes may yet change at its URL.
+
+    A draft's do on every cycle. So do those of a publication merged as published whose
+    promotion has not reached the disk: if that sync fails, the draft's bytes are what answers
+    at the permanent URL, and a year-long `immutable` would keep them there in every cache after
+    the published bytes arrive.
+    """
+    return publication.is_served and (
+        publication.is_mutable or not _frozen_on_disk(site, std, publication)
+    )
+
+
 def _mutable_location(path_pattern: str, why: str) -> list[str]:
-    """Serve a draft publication's directory, marking it as not cacheable for a year.
+    """Serve a directory whose bytes may still change, marking it as not cacheable for a year.
 
     nginx assigns cache headers by URL shape, and a draft has the same shape as a frozen
     release while its bytes still follow a branch: same dotted version, same directory, but
@@ -77,14 +100,13 @@ def _standard_block(std: Standard, site: Path | None) -> str:
     lines: list[str] = [f"# ===================== {std.id} =====================",
                         f"location = /{std.id} {{ try_files /{std.id}/index.html =404; }}"]
 
-    # Before every other rule for this standard. A draft that is not served answers 410 and is
-    # skipped here entirely, so this can never shadow the 410s emitted at the end of the block.
+    # Before every other rule for this standard. A release that is not served answers 410 and
+    # is skipped here entirely, so this can never shadow the 410s emitted at the end of the block.
     for rel in std.releases:
-        if rel.is_mutable and rel.is_served:
+        if _still_moving(site, std, rel):
             lines += _mutable_location(
                 f"^/{std.id}/v{_escaped(rel.version)}/",
-                f"v{rel.version} is a draft: its bytes still follow a branch, so they may not "
-                f"be cached as immutable",
+                f"v{rel.version} {_why_moving(rel)}, so its bytes may not be cached as immutable",
             )
 
     for ml in std.sorted_major_lines():
@@ -138,9 +160,10 @@ def _rules_locations(std: Standard, major: int, site: Path | None) -> list[str]:
     1. `410` for a withdrawn revision, so it wins over everything below. Without it the serve
        rule would keep answering 200 from files that are still on disk, because withdrawing a
        publication does not delete what it published.
-    2. A draft revision's own directory, so that its short cache wins over the shared serve
-       rule beneath it. Same reasoning as a draft release, and reachable the same way: a
-       revision may follow a branch while its rules are still settling.
+    2. The own directory of a revision whose bytes may still change, so that its short cache
+       wins over the shared serve rule beneath it: a draft, which may follow a branch while its
+       rules are still settling, or a published revision not yet frozen on disk. Same
+       reasoning as for a release.
     3. The `latest` pointer, a redirect to the newest published-and-served revision. It is
        generated rather than being a directory in the document root, which is what keeps the
        store write-once: nothing is ever rewritten in place to make `latest` mean something
@@ -162,17 +185,14 @@ def _rules_locations(std: Standard, major: int, site: Path | None) -> list[str]:
             lines.append(f'location ~ "^{prefix}/{rule_set.revision}(/.*)?$" {{ return 410; }}')
 
     for rule_set in rules:
-        if rule_set.is_mutable and rule_set.is_served:
+        if _still_moving(site, std, rule_set):
             lines += _mutable_location(
                 f"^{prefix}/{rule_set.revision}/",
-                f"rules revision {rule_set.revision} is a draft: its bytes still follow a "
-                f"branch, so they may not be cached as immutable",
+                f"rules revision {rule_set.revision} {_why_moving(rule_set)}, so its bytes may "
+                f"not be cached as immutable",
             )
 
-    def on_disk(rules: Publication) -> bool:
-        return site is None or published_on_disk(site, std, rules)
-
-    current = std.latest_rules(major, available=on_disk)
+    current = std.latest_rules(major, available=lambda rules: _frozen_on_disk(site, std, rules))
     if current:
         lines += [
             f'location = {prefix}/{LATEST_SEGMENT} {{ return 303 {prefix}/{current.revision}; }}',
@@ -189,6 +209,12 @@ def _rules_locations(std: Standard, major: int, site: Path | None) -> list[str]:
         f"}}",
     ]
     return lines
+
+
+def _why_moving(publication: Publication) -> str:
+    if publication.is_mutable:
+        return "is a draft: its bytes still follow a branch"
+    return "is published in the manifest but not yet frozen on disk"
 
 
 def _schema_name(std: Standard, version: str) -> str:

@@ -22,7 +22,7 @@ from pathlib import Path
 from unittest import mock
 
 import pytest
-from fakes import FakeClient, workspace
+from fakes import FakeClient, FakeResponse, workspace
 
 from cairn.config import nginx_routes_path, site_dir
 from cairn.manifest import ManifestError, compare_to_baseline, load_all
@@ -655,3 +655,76 @@ def test_a_merged_revision_takes_latest_only_once_its_bytes_are_on_disk(tmp_path
     after_sync = _pointer_everywhere(root, standards)
     print("synced:", after_sync)
     assert set(after_sync.values()) == {"2026-10"}, after_sync
+
+
+# --- the cache follows bytes on disk, not the manifest alone -----------------------------------
+
+def _release_and_revision(lifecycle: str) -> str:
+    """ONE_REVISION plus release 1.1.0 and rules revision 2026-10, both at *lifecycle*."""
+    published = lifecycle == "published"
+    return ONE_REVISION.replace(
+        "releases:\n",
+        "releases:\n"
+        f"  - version: 1.1.0\n    lifecycle: {lifecycle}\n"
+        + ("    ref: v1.1.0\n" if published else "")
+        + "    artifacts:\n      - { name: demo.xsd, role: schema, from: repo, path: demo.xsd }\n",
+    ) + (
+        '  - revision: "2026-10"\n    applies_to: 1\n    tested_against: 1.0.0\n'
+        f"    lifecycle: {lifecycle}\n"
+        + ("    ref: RULES-2026-10\n" if published else "")
+        + "    artifacts:\n      - { name: demo.sch, role: schematron, from: repo, path: schematron/demo.sch }\n"
+    )
+
+
+def _moving(root: Path, standards) -> set[str]:
+    """The directories the generated routes serve with the short cache rather than for a year."""
+    render_site(standards, root, log=lambda *a: None)
+    routes = nginx_routes_path(root).read_text()
+    marked = re.findall(r'location ~ "\^([^"]+)/" \{\n    set \$cairn_mutable mutable;', routes)
+    return {pattern.replace("\\.", ".") for pattern in marked}
+
+
+class TagNotPushed(FakeClient):
+    """Upstream as it answers when a release is merged before its tag exists."""
+
+    def get(self, url, headers=None):
+        self.requested.append(url)
+        return FakeResponse(b"", status=404)
+
+
+def test_a_publication_is_cached_as_immutable_only_once_its_bytes_are_frozen(tmp_path):
+    """Whether a publication got the short draft cache was decided from the manifest alone.
+
+    Merged as published, a draft lost the short cache at once. If the publishing sync then
+    failed (the tag not yet pushed, an outage upstream), the draft's bytes went out at the
+    permanent URL as `immutable` for a year, and every browser and CDN that fetched them kept
+    them after the published bytes replaced them on disk.
+    """
+    root = tmp_path / "ws"
+    _sync(tmp_path, _release_and_revision("draft"), b"DRAFT BYTES")
+    as_drafts = _moving(root, load_all(root))
+    print("drafts, synced:", sorted(as_drafts))
+    assert as_drafts == {"/demo/v1.1.0", "/demo/v1/schematron/2026-10"}, as_drafts
+
+    promoted = _release_and_revision("published")
+    (root / "standards" / "demo" / "standard.yaml").write_text(promoted, encoding="utf-8")
+    standards = load_all(root)
+    with mock.patch("cairn.sync.http_client", TagNotPushed):
+        stats = sync_all(standards, root, log=lambda *a: None)
+    print("publishing sync failures:", stats.failures)
+    assert [standard for standard, _ in stats.failures] == ["demo"], "the publishing sync was meant to fail"
+    for unit in ("v1.1.0", "v1/schematron/2026-10"):
+        record = json.loads((site_dir(root) / "demo" / unit / "provenance.json").read_text())
+        assert record["lifecycle"] == "draft", f"{unit} was promoted by a sync that failed"
+
+    after_failure = _moving(root, standards)
+    print("merged as published, sync failed:", sorted(after_failure))
+    assert after_failure == {"/demo/v1.1.0", "/demo/v1/schematron/2026-10"}, (
+        "the draft's bytes would be served as immutable at the permanent URL"
+    )
+
+    standards, stats = _sync(tmp_path, promoted, b"PUBLISHED BYTES")
+    assert not stats.failures, stats.failures
+    after_success = _moving(root, standards)
+    print("published and synced:", sorted(after_success))
+    assert after_success == set(), "frozen bytes must be cached as immutable"

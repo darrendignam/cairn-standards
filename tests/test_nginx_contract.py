@@ -52,6 +52,11 @@ def _free_port() -> int:
         return s.getsockname()[1]
 
 
+# Published in the manifest, not yet frozen on disk: the draft's record, then no record at all.
+UNFROZEN_RELEASES = {"1.2.0": Lifecycle.DRAFT, "1.3.0": None}
+UNFROZEN_REVISIONS = {"2026-12": Lifecycle.DRAFT, "2027-01": None}
+
+
 def _standard() -> Standard:
     """One standard, one major line, one release and two rules revisions.
 
@@ -80,6 +85,17 @@ def _standard() -> Standard:
                 lifecycle=Lifecycle.DRAFT,
                 artifacts=[Artifact(name="demo.xsd", role="schema", from_="repo", path="demo.xsd")],
             ),
+            # Merged as published, but the sync that would freeze them has not succeeded: on
+            # disk, one still holds the draft's bytes and record, the other files and no record.
+            *(
+                Release(
+                    version=version,
+                    lifecycle=Lifecycle.PUBLISHED,
+                    ref=f"v{version}",
+                    artifacts=[Artifact(name="demo.xsd", role="schema", from_="repo", path="demo.xsd")],
+                )
+                for version in UNFROZEN_RELEASES
+            ),
         ],
         rules=[
             RuleSet(revision="2026-07", applies_to=1, lifecycle=Lifecycle.PUBLISHED,
@@ -87,6 +103,11 @@ def _standard() -> Standard:
             RuleSet(revision="2026-09", applies_to=1, lifecycle=Lifecycle.PUBLISHED,
                     ref="RULES-2026-09", served=False, artifacts=rules),
             RuleSet(revision="2026-11", applies_to=1, lifecycle=Lifecycle.DRAFT, artifacts=rules),
+            *(
+                RuleSet(revision=revision, applies_to=1, lifecycle=Lifecycle.PUBLISHED,
+                        ref=f"RULES-{revision}", artifacts=rules)
+                for revision in UNFROZEN_REVISIONS
+            ),
         ],
     )
 
@@ -140,6 +161,17 @@ def _write_site(root: Path) -> None:
     draft.mkdir(parents=True)
     (draft / "index.html").write_text("<html><body>draft release</body></html>", encoding="utf-8")
     (draft / "demo.xsd").write_text('<?xml version="1.0"?><schema/>', encoding="utf-8")
+
+    unfrozen = {f"demo/v{version}": (lifecycle, "demo.xsd") for version, lifecycle in UNFROZEN_RELEASES.items()}
+    unfrozen |= {f"demo/v1/schematron/{revision}": (lifecycle, "demo.sch")
+                 for revision, lifecycle in UNFROZEN_REVISIONS.items()}
+    for unit, (lifecycle, name) in unfrozen.items():
+        directory = root / unit
+        directory.mkdir(parents=True)
+        (directory / "index.html").write_text("<html><body>not yet frozen</body></html>", encoding="utf-8")
+        (directory / name).write_text('<?xml version="1.0"?><schema/>', encoding="utf-8")
+        if lifecycle:
+            (directory / "provenance.json").write_text(_record(lifecycle, name), encoding="utf-8")
 
     for revision in ("2026-07", "2026-09", "2026-11"):
         rules = root / "demo" / "v1" / "schematron" / revision
@@ -527,6 +559,27 @@ def test_a_draft_page_resolves_without_redirecting(client, path):
     resp = client.get(path)
     assert resp.status_code == 200, f"{path} answered {resp.status_code} -> {resp.headers.get('location')}"
     assert "location" not in resp.headers
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["/demo/v1.2.0/demo.xsd", "/demo/v1.3.0/demo.xsd",
+     "/demo/v1/schematron/2026-12/demo.sch", "/demo/v1/schematron/2027-01/demo.sch"],
+    ids=["release-draft-record", "release-no-record", "rules-draft-record", "rules-no-record"],
+)
+def test_a_publication_not_yet_frozen_on_disk_is_never_cached_as_immutable(client, path):
+    """The manifest saying `published` is not the bytes being frozen.
+
+    The cache rule used to read the manifest alone, so a draft merged as published lost its
+    short cache at once. When the publishing sync then failed, the draft's bytes went out at
+    the permanent URL marked `immutable` for a year, and every cache that had them kept them
+    after the published bytes arrived.
+    """
+    resp = client.get(path)
+    assert resp.status_code == 200, resp.status_code
+    assert "immutable" not in resp.headers["cache-control"], resp.headers["cache-control"]
+    assert "max-age=300" in resp.headers["cache-control"]
+    assert resp.headers["access-control-allow-origin"] == "*"
 
 
 def test_a_frozen_publication_beside_a_draft_is_still_immutable(client):
