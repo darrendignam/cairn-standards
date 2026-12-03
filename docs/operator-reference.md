@@ -165,3 +165,10 @@ file's encoding or its permissions.
 
 **`BUILD FAILED`** - printed by the syncer loop, not by `cairn`. The replication succeeded but
 the render did not, so the site is serving its previous state: correct, just not current.
+
+**`REPOSITORY STALE`** - printed by the syncer loop, not by `cairn`. `git pull` in the manifests
+checkout has failed for `PULL_FAILURE_ALERT` cycles in a row (default 3). Every cycle still runs on
+the existing checkout, so the site is correct for what it has, but merged manifest changes are not
+reaching it. Check the syncer's network access, the remote's credentials, and whether the checkout
+has local commits or a rewritten upstream that `--ff-only` refuses. A single failed pull is logged
+without the marker, because one network blip is not worth an alert.

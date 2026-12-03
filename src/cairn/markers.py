@@ -17,8 +17,8 @@ every member of this enum documented?", which cannot be blind, and the accompany
 refuses to let a marker be spelled out as a literal anywhere else. Adding a marker is
 therefore a two-line change that fails the suite until the runbook mentions it.
 
-deploy/sync-loop.sh prints BUILD_FAILED and cannot import this module, so that one is pinned
-to the script by a test instead.
+deploy/sync-loop.sh prints BUILD_FAILED and REPOSITORY_STALE and cannot import this module, so
+those are pinned to the script by a test instead.
 """
 
 from __future__ import annotations
@@ -54,5 +54,6 @@ class Marker(StrEnum):
     PERMISSION_REPAIR_FAILED = "PERMISSION REPAIR FAILED"
     CONTENT_UNREADABLE = "CONTENT UNREADABLE"
 
-    # Printed by deploy/sync-loop.sh, which relays the rest but owns this one.
+    # Printed by deploy/sync-loop.sh, which relays the rest but owns these.
     BUILD_FAILED = "BUILD FAILED"
+    REPOSITORY_STALE = "REPOSITORY STALE"
