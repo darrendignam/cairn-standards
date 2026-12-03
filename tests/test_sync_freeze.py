@@ -13,6 +13,7 @@ from cairn.manifest import Lifecycle, Artifact, MajorLine, Release, Source, Stan
 from cairn.sync import SyncError, SyncStats, sync_all, sync_standard
 from cairn.sync import _artifact_record as S_artifact_record
 from cairn.sync import resolve as S_resolve
+from cairn.sync import atomic_write as S_atomic_write
 from cairn.nginx import write_routes
 from cairn.render import render_site
 from cairn.util import (
@@ -1750,3 +1751,53 @@ def test_a_withdrawn_release_with_files_but_no_record_is_reported(tmp_path):
     assert stats.recovered == 0, "nothing was rebuilt, so nothing may be reported as rebuilt"
     assert not (vdir / "provenance.json").exists(), "an unverified record was invented"
     assert (vdir / "demo.xsd").read_bytes() == b"<xs:schema/>", "a withdrawn release's files were touched"
+
+
+def test_an_interrupted_first_publication_is_finished_by_the_next_cycle(tmp_path):
+    """Artifacts are written one at a time and the record last. A first publication killed
+    between two artifact writes left a file and no record, which the next cycle read as a
+    published release that had lost its record: the file it never wrote was refused as
+    UNVERIFIABLE PUBLISHED FILE on every cycle, and the runbook sent an operator looking for an
+    independent copy of bytes that had never been served.
+    """
+    artifacts = [
+        Artifact(name="a.xsd", role="schema", from_="repo", path="a.xsd"),
+        Artifact(name="b.xsd", role="other", from_="repo", path="b.xsd"),
+    ]
+    std = _std(artifacts=artifacts)
+    vdir = site_dir(tmp_path) / "demo" / "v1.0.0"
+    real_atomic_write = S_atomic_write
+
+    def disk_fills_on_b(path, data):
+        if path.name == "b.xsd":
+            raise OSError(28, "No space left on device")
+        real_atomic_write(path, data)
+
+    with mock.patch("cairn.sync.http_client", lambda: _FakeClient(b"BYTES")), \
+            mock.patch("cairn.sync.atomic_write", disk_fills_on_b):
+        interrupted = sync_all([std], tmp_path, log=lambda *a: None)
+    print("interrupted:", interrupted.failures)
+    assert interrupted.failures, "the failed write must be reported"
+    assert (vdir / "a.xsd").exists() and not (vdir / "b.xsd").exists()
+    left_behind = json.loads((vdir / "provenance.json").read_text())
+    assert left_behind["lifecycle"] == "draft" and left_behind["artifacts"] == [], left_behind
+
+    lines: list[str] = []
+    with mock.patch("cairn.sync.http_client", lambda: _FakeClient(b"BYTES")):
+        resumed = sync_all([std], tmp_path, log=lines.append)
+    print("\n".join(lines))
+
+    assert not resumed.failures, resumed.failures
+    assert resumed.published == 1, "the resumed cycle is the publication, and is reported as one"
+    record = json.loads((vdir / "provenance.json").read_text())
+    assert record["lifecycle"] == "published"
+    assert sorted(a["name"] for a in record["artifacts"]) == ["a.xsd", "b.xsd"]
+    assert (vdir / "b.xsd").read_bytes() == b"BYTES"
+
+
+def test_a_completed_first_publication_leaves_no_placeholder(tmp_path):
+    with mock.patch("cairn.sync.http_client", lambda: _FakeClient(b"BYTES")):
+        stats = sync_all([_std()], tmp_path, log=lambda *a: None)
+    record = json.loads((site_dir(tmp_path) / "demo" / "v1.0.0" / "provenance.json").read_text())
+    assert stats.published == 1
+    assert record["lifecycle"] == "published" and len(record["artifacts"]) == 1, record

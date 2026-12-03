@@ -893,6 +893,16 @@ def _commit_publication(std: Standard, plan: PublicationPlan, stats: SyncStats, 
     if strays:
         log(f"  [tidy] {std.id} {publication.slug}: removed {strays} stranded temp file(s)")
 
+    # Artifacts are written one at a time and the record last. A first publication interrupted
+    # in between left bytes with no record, which the next cycle reads as a published release
+    # that lost its record: every file it did not get to was refused as unverifiable, for good.
+    # A draft record written first makes an interrupted publication read as one that has not
+    # happened yet, so the next cycle publishes it again. Only when there is no record at all:
+    # a draft record already says exactly this.
+    if plan.publishing and plan.prior is None:
+        placeholder = _provenance_document(std, publication, Lifecycle.DRAFT, [])
+        atomic_write(plan.vdir / PROVENANCE_NAME, (json.dumps(placeholder, indent=2) + "\n").encode())
+
     for item in plan.artifacts:
         if item.action is Action.WRITE:
             atomic_write(item.dest, item.data)
@@ -1009,6 +1019,18 @@ def _parse_sums(data: bytes | None) -> list[tuple[str, str]] | None:
     return pairs
 
 
+def _provenance_document(std: Standard, publication: Publication, lifecycle: Lifecycle, records: list[dict]) -> dict:
+    return {
+        "standard": std.id,
+        **publication.record_identity(),
+        "lifecycle": str(lifecycle),
+        "served": publication.served,
+        "generated_by": "cairn sync",
+        "updated_at": _now(),
+        "artifacts": records,
+    }
+
+
 def _write_publication_metadata(std: Standard, plan: PublicationPlan, stats: SyncStats, *, log) -> None:
     """Rewrite provenance.json and SHA256SUMS only when the recorded set actually changed.
 
@@ -1060,15 +1082,7 @@ def _write_publication_metadata(std: Standard, plan: PublicationPlan, stats: Syn
             log(f"  [meta] {std.id} {publication.slug}/{PROVENANCE_NAME} (served: {publication.served})")
         return
 
-    provenance = {
-        "standard": std.id,
-        **publication.record_identity(),
-        "lifecycle": str(publication.lifecycle),
-        "served": publication.served,
-        "generated_by": "cairn sync",
-        "updated_at": _now(),
-        "artifacts": records,
-    }
+    provenance = _provenance_document(std, publication, publication.lifecycle, records)
 
     expected_sums = "".join(f"{r['sha256']}  {r['name']}\n" for r in records).encode()
 
