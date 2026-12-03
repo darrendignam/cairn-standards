@@ -213,9 +213,11 @@ run_once() {
       return "$attention"
       ;;
     "$SYNC_RC_NOTHING_SUCCEEDED")
-      # Every publication the pass attempted failed, so it re-read nothing. Stamping it would
-      # record a verification that did not happen and suppress the next attempt for a full
-      # interval, which is the original stamp bug arriving from the other direction.
+      # Every publication the pass had to read failed, so it re-read nothing. Withdrawn ones are
+      # never read, so cairn leaves them out of that count rather than letting one stand in for
+      # a success. Stamping it would record a verification that did not happen and suppress the
+      # next attempt for a full interval, which is the original stamp bug arriving from the
+      # other direction.
       log "nothing synced successfully; nothing was verified"
       return "$incomplete"
       ;;

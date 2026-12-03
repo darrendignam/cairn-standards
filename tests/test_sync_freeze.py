@@ -1078,6 +1078,85 @@ def test_a_run_where_every_release_failed_is_still_nothing_succeeded(tmp_path):
     assert stats.nothing_succeeded
 
 
+def _withdrawn(version: str) -> Release:
+    release = _release(version)
+    release.served = False
+    return release
+
+
+class _UpstreamDown(_FakeClient):
+    """Every request answers 503, as raw.githubusercontent.com does during an outage."""
+
+    def get(self, url, headers=None):
+        response = super().get(url, headers)
+        response.status_code = 503
+        return response
+
+    def head(self, url):
+        response = super().head(url)
+        response.status_code = 503
+        return response
+
+
+def test_a_withdrawn_release_does_not_make_a_verify_that_read_nothing_count(tmp_path):
+    """Upstream was down for a whole verify pass, so every served release failed - and one
+    withdrawn release beside them counted as a success. The run exited 4 rather than 5,
+    sync-loop.sh stamped a verification that had read nothing, and the next one was skipped for
+    24 hours. A dormant release is read on no pass at all, so it cannot be what made one a check.
+    """
+    std = _std()
+    std.releases = [_release("1.0.0"), _withdrawn("0.9.0")]
+    with mock.patch("cairn.sync.http_client", lambda: _FakeClient(b"PUBLISHED")):
+        sync_all([std], tmp_path, log=lambda *a: None)
+
+    lines: list[str] = []
+    with mock.patch("cairn.sync.http_client", lambda: _UpstreamDown(b"")), mock.patch("cairn.sync._sleep"):
+        stats = sync_all([std], tmp_path, verify=True, log=lines.append)
+    print("\n".join(lines))
+    print(f"attempted={stats.publications_attempted} failed={stats.publications_failed}")
+
+    assert stats.verified == 0 and stats.failures, "premise: upstream was down, so nothing was re-read"
+    assert stats.nothing_succeeded, "a verify pass that read nothing was reported as having checked something"
+    assert stats.publications_attempted == 1, "the withdrawn release was counted as a unit of work"
+
+
+def test_a_withdrawn_release_does_not_make_an_unreachable_dry_run_partial(tmp_path):
+    """The CI gate shares the accounting and skips the same release by the same rule, so the
+    same withdrawn release turned an upstream that answered nothing into a partial failure."""
+    std = _std()
+    std.releases = [_release("1.0.0"), _withdrawn("0.9.0")]
+
+    lines: list[str] = []
+    with mock.patch("cairn.sync.http_client", lambda: _UpstreamDown(b"")), mock.patch("cairn.sync._sleep"):
+        stats = sync_all([std], tmp_path, dry_run=True, log=lines.append)
+    print("\n".join(lines))
+    print(f"attempted={stats.publications_attempted} failed={stats.publications_failed}")
+
+    assert stats.unreachable == 1, "premise: the served release's one artifact did not answer"
+    assert stats.nothing_succeeded, "a dry run that reached nothing was reported as a partial failure"
+
+
+def test_an_all_dormant_run_failing_on_a_record_is_not_a_pass_that_read_nothing(tmp_path):
+    """The other edge of leaving dormant releases out. A run where every publication is dormant
+    reads nothing upstream on any pass, so withholding its verify stamp buys nothing - and a
+    dormant release that fails on its own record is a failure about the volume, still reported,
+    not evidence that the pass could not read what it came for. Counted as attempted and
+    failed, it made such a run report that nothing succeeded, which is exit 5."""
+    _seed(tmp_path, b"PUBLISHED", served=False)
+    (site_dir(tmp_path) / "demo" / "v1.0.0" / "provenance.json").write_bytes(b"\xff\xfe rotted\n")
+    std = _std(served=False)
+
+    lines: list[str] = []
+    with mock.patch("cairn.sync.http_client", lambda: _UpstreamDown(b"")):
+        stats = sync_all([std], tmp_path, verify=True, log=lines.append)
+    print("\n".join(lines))
+    print(f"attempted={stats.publications_attempted} failed={stats.publications_failed}")
+
+    assert "PROVENANCE UNREADABLE" in stats.failures[0][1], "the bad record must still be reported"
+    assert not stats.nothing_succeeded, "a run with nothing to read was reported as having read nothing"
+    assert stats.publications_attempted == 0 and stats.publications_failed == 0
+
+
 def test_every_failure_reaches_the_log_opening_with_its_marker(tmp_path, capsys):
     """Operators are told to alert on the marker strings, so a `[FAIL]` line without one is a
     failure their tooling cannot see. The standard-level summary of several failures opens with

@@ -27,7 +27,7 @@ EXIT_OK = 0
 EXIT_INCOMPLETE = 1
 EXIT_ATTENTION = 3       # ran to the end; something happened an operator must see
 EXIT_STANDARD_FAILED = 4  # ran to the end; one or more standards failed
-EXIT_NOTHING_SUCCEEDED = 5  # ran to the end; every publication failed, so nothing was checked
+EXIT_NOTHING_SUCCEEDED = 5  # ran to the end; every publication it had to read failed, so nothing was checked
 
 # `cairn validate` is a gate rather than a daemon step: it passes or it refuses, and a
 # refusal is a finding, not a crash. It shares 1 because both mean "do not proceed" and

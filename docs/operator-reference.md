@@ -19,7 +19,7 @@ whether it found anything.
 | 1 | did not finish: unloadable manifest, unhandled fault, killed |
 | 3 | ran to the end, and something needs an operator |
 | 4 | ran to the end, and one or more standards failed |
-| 5 | ran to the end, and *every publication it attempted* failed, so nothing was checked |
+| 5 | ran to the end, and *every publication it had to read* failed, so nothing was checked |
 
 That distinction is what the verify stamp is written from. A pass that finished counts as a
 verification even if it reported problems, so one persistently failing standard cannot make
@@ -30,6 +30,19 @@ Nor is 5. A pass in which every publication failed re-read nothing, so recording
 verification would suppress the next attempt for a full interval. The unit is the publication -
 a release or a rules revision - not the standard: a standard with one rotted release and two
 good ones did read two of them, and counting standards reported that as having checked nothing.
+
+Withdrawn publications are not counted either way. The syncer reads nothing for them on any
+pass, so one cannot be what made a pass a verification: counted as a success, a single
+withdrawn release turned a verify pass in which upstream was down for everything else into a 4,
+which was stamped and skipped the next verify for 24 hours. The same rule applies to
+`--dry-run`. A withdrawn publication that fails on its own record (`PROVENANCE UNREADABLE`, say)
+still fails its standard; it just does not count towards 5.
+
+A run with nothing to read at all, because every publication in it is withdrawn, is not 5
+either: it exits 0, or 3 if one of them has files but no record, and the loop stamps it like any
+finished pass. Withholding that stamp would buy nothing, since the next verify would read
+nothing more. The manifests cannot express this state for a whole standard, because a major
+line's `latest` has to be served.
 
 The table is `cairn sync` only. `cairn validate` is a gate rather than a step in a loop: it
 exits 0 or refuses with 1, and a refusal there is a finding, not a crash.
