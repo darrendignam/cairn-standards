@@ -91,6 +91,8 @@ In two places, on purpose.
 **On the pull request**, by `cairn validate --baseline <checkout>`. It compares your manifests
 against the branch you are merging into and refuses any edit that would break a published URL.
 This is where a violation should be caught, because the person who can fix it is looking at it.
+CI runs it twice: once with the pull request's own Cairn, and once with the base branch's,
+installed separately, so a pull request that also edits the check cannot pass itself.
 
 ```bash
 git worktree add /tmp/baseline origin/main

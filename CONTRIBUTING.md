@@ -69,8 +69,8 @@ checked before anything is written, so a rejected edit changes nothing on disk.
 ### 4. Open a pull request
 
 CI validates every manifest, checks your changes against the base branch for anything that
-would break an already-published URL, runs the unit tests, and does a dry-run sync
-(reachability). Once merged, the publish workflow builds and pushes both deployment images.
+would break an already-published URL (with both your branch's Cairn and the base branch's),
+runs the unit tests, and does a dry-run sync (reachability). Once merged, the publish workflow builds and pushes both deployment images.
 That's the whole burden-reducing point: a reviewed YAML change ships a standard.
 
 The write-once check is the one most likely to stop you, and it is deliberate. Against the base
