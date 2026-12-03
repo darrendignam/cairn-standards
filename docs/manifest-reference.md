@@ -115,9 +115,10 @@ releases:
         title: "EAC-F 1 W3C XML Schema"
 ```
 
-Versions are strict three-part semver: `MAJOR.MINOR.PATCH`, all integers. There is no support
-for pre-release or build suffixes. `1.0.0-rc1` is invalid, and would also break version
-sorting, which parses three integers. To express pre-release maturity use `maturity`.
+Versions are strict three-part semver: `MAJOR.MINOR.PATCH`, all integers written in ASCII
+digits. There is no support for pre-release or build suffixes. `1.0.0-rc1` is invalid, and
+would also break version sorting, which parses three integers. To express pre-release maturity
+use `maturity`.
 
 `lifecycle`, `served` and `maturity` are three separate fields doing three separate jobs; what
 each decides is in [Lifecycle and freezing](lifecycle-and-freezing.md). The short version:
@@ -291,9 +292,9 @@ A manifest can be perfectly schema-valid and still fail these:
 - `id` matches the folder name, is not `assets` or `healthz`, and fits the id pattern exactly.
   The schema's pattern lets a trailing newline through, and the id is written into every nginx
   route for the standard
-- every version (`version`, `latest`, `tested_against`, `minimum_version`) is exactly `X.Y.Z`.
-  The schema's pattern lets a trailing newline through, which would break the generated nginx
-  routes
+- every version (`version`, `latest`, `tested_against`, `minimum_version`) is exactly `X.Y.Z`
+  in ASCII digits. The schema's pattern lets a trailing newline through, which would break the
+  generated nginx routes, and Python reads its `\d` as any Unicode digit
 - no duplicate release versions, and no major line listed twice
 - every `major_lines[].latest` names a release that exists, is in that major line, and is served
 - every release's major has a `major_lines` entry
@@ -304,8 +305,8 @@ A manifest can be perfectly schema-valid and still fail these:
   would fetch from a different repository than the one recorded in provenance
 - each artifact name is a bare filename and is not one Cairn generates
 - a `kind: document` standard has no `rules`, no major line `namespace`, and no XML artifact role
-- a rules revision's label is a real calendar date, and `applies_to` has a `major_lines` entry,
-  and no two revisions share a major line and a label
+- a rules revision's label is a real calendar date in ASCII digits, and `applies_to` has a
+  `major_lines` entry, and no two revisions share a major line and a label
 - a revision's `tested_against` and `minimum_version` each name a release of this standard in
   that same major line, and `tested_against` is not below `minimum_version`
 - a *published* revision's `tested_against` and `minimum_version` each name a *published*

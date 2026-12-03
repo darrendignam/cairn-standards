@@ -15,7 +15,7 @@ from cairn.manifest import (
     load_all,
     load_standard,
 )
-from cairn.util import is_standard_id, media_type_for, semver_key
+from cairn.util import is_dated_revision, is_semver, is_standard_id, media_type_for, semver_key
 
 ROOT = find_root(Path(__file__).resolve().parent)
 
@@ -446,6 +446,47 @@ def test_a_newline_in_version_and_latest_together_is_refused(tmp_path):
     with pytest.raises(ManifestError, match="is not a version of the form X.Y.Z") as caught:
         load_all(_workspace(tmp_path, "ws", broken))
     print(caught.value)
+
+
+# Digits Python's `\d` and `int()` accept, and a URL segment should not carry.
+ARABIC_INDIC = str.maketrans("0123456789", "٠١٢٣٤٥٦٧٨٩")
+FULLWIDTH = str.maketrans("0123456789", "０１２３４５６７８９")
+
+
+@pytest.mark.parametrize("digits", [ARABIC_INDIC, FULLWIDTH], ids=["arabic-indic", "fullwidth"])
+def test_a_version_in_non_ascii_digits_is_refused(tmp_path, digits):
+    """`\\d` without re.ASCII is any Unicode digit, and `int()` parses them, so a version and
+    its major line's `latest` written as `١.٠.٠` agreed with each other, passed every check,
+    and sorted as 1.0.0 while being served under a segment nobody could type."""
+    foreign = "1.0.0".translate(digits)
+    broken = VALID.replace("  - version: 1.0.0", f'  - version: "{foreign}"').replace(
+        "latest: 1.0.0", f'latest: "{foreign}"'
+    )
+    with pytest.raises(ManifestError, match="is not a version of the form X.Y.Z") as caught:
+        load_all(_workspace(tmp_path, "ws", broken))
+    print(caught.value)
+
+
+@pytest.mark.parametrize("digits", [ARABIC_INDIC, FULLWIDTH], ids=["arabic-indic", "fullwidth"])
+def test_a_rules_revision_in_non_ascii_digits_is_refused(tmp_path, digits):
+    """strptime reads Unicode digits too, so `٢٠٢٦-07` was a real calendar date to every check
+    and sorted above every ASCII revision. Published, it held `/<id>/v1/schematron/latest` for
+    good: a published revision can never leave the manifest."""
+    foreign = "2026".translate(digits) + "-07"
+    broken = VALID + RULES_REVISION.replace('revision: "2026-07"', f'revision: "{foreign}"')
+    with pytest.raises(ManifestError, match="is not a calendar date") as caught:
+        load_all(_workspace(tmp_path, "ws", broken))
+    print(caught.value)
+
+
+@pytest.mark.parametrize("digits", [ARABIC_INDIC, FULLWIDTH], ids=["arabic-indic", "fullwidth"])
+def test_the_version_and_revision_predicates_take_ascii_digits_only(digits):
+    """document_root asks the same two predicates whether a directory on disk is a publication,
+    so this also keeps such a directory out of the routes the scan generates."""
+    assert is_semver("1.10.2") and is_dated_revision("2026-07-31")
+    assert not is_semver("1.10.2".translate(digits))
+    assert not is_dated_revision("2026-07-31".translate(digits))
+    assert not is_dated_revision("2026".translate(digits) + "-07")
 
 
 def test_a_media_type_override_is_refused(tmp_path):

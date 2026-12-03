@@ -241,7 +241,12 @@ def is_standard_id(value: str) -> bool:
 # `latest` pointer resolves by that order, and a label nobody can order leaves the pointer's
 # target depending on manifest sequence. It also keeps the word `latest` out of the revision
 # space, so a revision can never shadow the pointer that resolves to it.
-_SAFE_REVISION = re.compile(r"\A\d{4}-(0[1-9]|1[0-2])(-(0[1-9]|[12][0-9]|3[01]))?\Z")
+#
+# `[0-9]`, not `\d`: in a Python pattern `\d` is any Unicode decimal digit, and strptime reads
+# them too. A revision written in fullwidth digits looks like `2026-07`, one in Arabic-Indic
+# digits does not, and both validated as real dates and sorted above every ASCII revision, so
+# either took `latest` for good - a published revision can never leave the manifest.
+_SAFE_REVISION = re.compile(r"\A[0-9]{4}-(0[1-9]|1[0-2])(-(0[1-9]|[12][0-9]|3[01]))?\Z")
 
 
 def is_dated_revision(label: str) -> bool:
@@ -455,7 +460,11 @@ def media_type_for(name: str) -> str:
 # is ECMA-262, where `$` also matches before a trailing newline. A version is written into
 # comments and paths in the generated routes file, so `1.0.0\n` validated, split a comment,
 # and left a bare line that nginx refused.
-_SEMVER = re.compile(r"\A\d+\.\d+\.\d+\Z")
+#
+# `[0-9]` rather than `\d`, which in a Python pattern matches any Unicode digit: `int()` parses
+# those as well, so `١.٠.٠` passed, sorted as 1.0.0, and was written into the routes and the
+# document root as a URL segment nobody could type.
+_SEMVER = re.compile(r"\A[0-9]+\.[0-9]+\.[0-9]+\Z")
 
 
 def is_semver(value: str) -> bool:

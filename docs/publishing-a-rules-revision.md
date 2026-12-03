@@ -80,11 +80,11 @@ one-way, `served: false` withdraws without un-publishing, a published revision m
 
 Three fields are specific to this track:
 
-- **`revision`** is a dated label, `YYYY-MM` or `YYYY-MM-DD`, and it is checked as a real
-  calendar date rather than merely a shape. It is not free-form because "newest" has to be
-  decidable by sorting: that is what the `latest` pointer resolves by, and `2026-13` would sort
-  above every real revision of that year and hold the pointer until 2027. The rule also keeps
-  the word `latest` out of the revision space, so a revision can never shadow the pointer.
+- **`revision`** is a dated label, `YYYY-MM` or `YYYY-MM-DD` in ASCII digits, and it is checked
+  as a real calendar date rather than merely a shape. It is not free-form because "newest" has
+  to be decidable by sorting: that is what the `latest` pointer resolves by, and `2026-13` would
+  sort above every real revision of that year and hold the pointer until 2027. The rule also
+  keeps the word `latest` out of the revision space, so a revision can never shadow the pointer.
 - **`applies_to`** is the major line, and must match the namespace the `.sch` declares. Cairn
   cannot read that out of the file: each `.sch` declares three namespaces and nothing in the
   file marks which is the subject, so the manifest states it and the file corroborates it.
