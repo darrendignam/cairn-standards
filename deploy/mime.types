@@ -4,6 +4,8 @@
 # Owned rather than included-and-extended, because nginx warns on every config test when a
 # later `types` block redefines an extension, and Cairn needs to redefine one: `.xml` is
 # text/xml upstream and application/xml here, like every other XML serialisation served.
+# Cairn also adds `.xlsm`, which the upstream table lacks: a document standard may publish a
+# macro-enabled workbook, and it must not go out as application/octet-stream.
 # Every extension in util._EXT_MEDIA_TYPES is checked against the real nginx by
 # tests/test_nginx_contract.py, so a type Cairn records is the type it serves.
 
@@ -47,6 +49,7 @@ types {
     application/vnd.google-earth.kml+xml             kml;
     application/vnd.google-earth.kmz                 kmz;
     application/vnd.ms-excel                         xls;
+    application/vnd.ms-excel.sheet.macroEnabled.12   xlsm;
     application/vnd.ms-fontobject                    eot;
     application/vnd.ms-powerpoint                    ppt;
     application/vnd.oasis.opendocument.graphics      odg;

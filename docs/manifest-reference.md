@@ -143,7 +143,8 @@ Each artifact is one file to replicate and serve.
 ```
 
 The media type comes from the file extension (`.xsd`, `.sch`, `.rng`, `.nvdl` and `.xml` are
-`application/xml`), and it is the same in provenance, the catalog and the HTTP response. There is
+`application/xml`; `.pdf`, `.xlsx` and the macro-enabled `.xlsm` have their own registered
+types), and it is the same in provenance, the catalog and the HTTP response. There is
 no per-artifact override: a new file type is a code change to `util._EXT_MEDIA_TYPES` and
 `deploy/mime.types`, which a contract test keeps in agreement.
 
