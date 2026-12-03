@@ -59,12 +59,15 @@ def test_a_document_standard_loads_with_no_namespace(tmp_path):
 
 
 def test_kind_defaults_to_schema_so_existing_manifests_are_unchanged():
+    """None of the schema manifests says `kind`, and each keeps the namespace it had."""
     from cairn.config import find_root
     from pathlib import Path
 
-    for std in load_all(find_root(Path(__file__).resolve().parent)):
-        assert std.kind is Kind.SCHEMA, std.id
-        assert std.namespace_for(std.major_lines[0].major) == f"https://standards.openpreservation.org/{std.id}/v{std.major_lines[0].major}"
+    hosted = {std.id: std for std in load_all(find_root(Path(__file__).resolve().parent))}
+    for standard_id in ("eac", "ead", "eaf"):
+        std = hosted[standard_id]
+        assert std.kind is Kind.SCHEMA, standard_id
+        assert std.namespace_for(std.major_lines[0].major) == f"https://standards.openpreservation.org/{standard_id}/v{std.major_lines[0].major}"
 
 
 def test_an_unknown_kind_is_refused_by_the_schema(tmp_path):

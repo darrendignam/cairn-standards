@@ -1,0 +1,63 @@
+id: charm
+title: "Conceptualising and Characterising Digital Preservation Risk (CHARM)"
+summary: >-
+  A reference model of digital preservation risk, with practical methods for identifying and
+  assessing risks in line with the ISO 31000 risk management process.
+kind: document
+
+steward:
+  org: "Maureen Pennock (author); hosted by the Open Preservation Foundation"
+  github: "https://github.com/openpreserve/charm"
+
+# The files live in openpreserve/charm, where the author's updates arrive as pull requests.
+# 1.0.0 is a draft following `main` until the author's original files replace the portal copies
+# there and v1.0.0 is tagged; it is then pinned to that tag and published
+# (docs/publishing-a-release.md).
+source:
+  type: github
+  repo: openpreserve/charm
+  ref: main
+
+links:
+  - label: "PhD thesis: Disentangling Digital Preservation Risk (University of Dundee, 2024)"
+    url: "https://doi.org/10.15132/20000457"
+
+major_lines:
+  - major: 1
+    latest: 1.0.0
+
+releases:
+  - version: 1.0.0
+    lifecycle: draft
+    artifacts:
+      # Served under stable descriptive names; `path` is the author's own filename upstream.
+      - name: charm-explanatory-note.pdf
+        role: documentation
+        from: repo
+        path: 00-CHARM-PracticalSubmission-ExplanatoryNote.pdf
+        title: "Explanatory Note: a short guide to the parts of the CHARM framework"
+      - name: charm-reference-model.pdf
+        role: documentation
+        from: repo
+        path: 01-CHARM_ReferenceModel.pdf
+        title: "CHARM Reference Model"
+      - name: charm-how-to-guide.pdf
+        role: documentation
+        from: repo
+        path: 02-CHARM_HowToGuide.pdf
+        title: "How-To Guide: three methods for using CHARM, and a glossary"
+      - name: charm-risk-identification-framework.pdf
+        role: documentation
+        from: repo
+        path: 03-CHARM_RiskIdentificationFramework.pdf
+        title: "Risk Identification Framework template (Method Two)"
+      - name: charm-risk-assessment-template.xlsm
+        role: other
+        from: repo
+        path: 04-CHARM_RiskAssessmentTemplate.xlsm
+        title: "Risk Assessment Template: Excel workbook with one optional macro (Method Three)"
+      - name: charm-risk-source-model.pdf
+        role: documentation
+        from: repo
+        path: 05-CHARM_DigitalPreservationRiskSourceModel.pdf
+        title: "Digital Preservation Risk Source Model (diagram)"

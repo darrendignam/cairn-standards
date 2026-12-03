@@ -8,6 +8,7 @@ from fakes import workspace
 
 from cairn.config import RESERVED_IDS, find_root
 from cairn.manifest import (
+    Kind,
     Lifecycle,
     ManifestError,
     compare_to_baseline,
@@ -26,6 +27,10 @@ def test_seeded_manifests_all_valid():
     eaf = next(s for s in standards if s.id == "eaf")
     assert eaf.namespace_for(1) == "https://standards.openpreservation.org/eaf/v1"
     assert eaf.release("1.0.0") is not None
+
+    charm = next(s for s in standards if s.id == "charm")
+    assert charm.kind is Kind.DOCUMENT and charm.namespace_for(1) is None
+    assert {a.role for a in charm.release("1.0.0").artifacts} <= {"documentation", "other"}
 
 
 def test_util_helpers():

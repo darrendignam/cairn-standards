@@ -9,8 +9,9 @@ Powers [`standards.openpreservation.org`](https://standards.openpreservation.org
 
 The Open Preservation Foundation hosts the [TS-EAS](https://www2.archivists.org/groups/technical-subcommittee-on-encoded-archival-standards-ts-eas)
 Encoded Archival Standards - **EAD**, **EAC-CPF** and **EAC-F** - under a stable domain it
-controls, with more standards (E-ARK, for instance) to follow. The schemas' source of truth
-stays upstream on GitHub. Cairn pulls each release into a locally-controlled,
+controls, with more standards (E-ARK, for instance) to follow. It also hosts **CHARM**, a
+reference model of digital preservation risk published as documents rather than a schema. Each
+standard's source of truth stays upstream on GitHub. Cairn pulls each release into a locally-controlled,
 integrity-checked, write-once replica and serves it under a permanent URL scheme.
 
 The problem it solves is that a schema URL is a promise. Anything that cites one - a
