@@ -17,6 +17,8 @@ from __future__ import annotations
 import contextlib
 import io
 import os
+import shutil
+import signal
 import subprocess
 import threading
 from pathlib import Path
@@ -50,6 +52,15 @@ def _run_cycles(
     in turn, then 0 once the list runs out. It is one the loop cloned from REPO_URL unless
     *cloned* is false, in which case it stands for a bind-mounted checkout.
     """
+    env = _loop_env(tmp_path, build_rc=build_rc, sync_rc=sync_rc, cycles=cycles, pulls=pulls, cloned=cloned)
+    return _watch(env, cycles)
+
+
+def _loop_env(
+    tmp_path: Path, *, build_rc: int = 0, sync_rc: int = 0, cycles: int = 1, pulls: list[int] | None = None,
+    cloned: bool = True,
+) -> dict[str, str]:
+    """A workspace of stubs for the loop to run against, and the environment that points at it."""
     stub_dir = tmp_path / "bin"
     stub_dir.mkdir()
     stub = stub_dir / "cairn"
@@ -102,10 +113,28 @@ def _run_cycles(
         # Never contacted: the checkout already exists, so the loop pulls (the stub) rather
         # than cloning.
         env["REPO_URL"] = "https://example.invalid/cairn-standards.git"
+    return env
 
-    proc = subprocess.Popen(
-        ["/bin/sh", str(SYNC_LOOP)], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
+
+def _start(env: dict[str, str]) -> subprocess.Popen:
+    """The loop in a process group of its own, so `_stop` can take its sleep down with it.
+
+    In a container the loop is PID 1 and its sleep dies with it. Here the sleep outlived every
+    test by an hour, holding the test's pipe open, a hundred or more at a time."""
+    return subprocess.Popen(
+        ["/bin/sh", str(SYNC_LOOP)], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+        start_new_session=True,
     )
+
+
+def _stop(proc: subprocess.Popen) -> None:
+    with contextlib.suppress(ProcessLookupError):
+        os.killpg(proc.pid, signal.SIGKILL)
+    proc.wait()  # reap, so no zombie and no ResourceWarning
+
+
+def _watch(env: dict[str, str], cycles: int) -> str:
+    proc = _start(env)
     # Reading a pipe blocks with no timeout of its own, and the cleanup below cannot run while
     # it does, so a script or stub that never reaches its "sleeping" line would hang the whole
     # test run rather than fail it. The watchdog closes the pipe by killing the writer, which
@@ -131,8 +160,7 @@ def _run_cycles(
         proc.terminate()  # the script traps TERM and exits its wait
         with contextlib.suppress(subprocess.TimeoutExpired):
             proc.wait(timeout=10)
-        proc.kill()
-        proc.wait()  # reap, so no zombie and no ResourceWarning
+        _stop(proc)
         proc.stdout.close()
 
 
@@ -348,3 +376,47 @@ def test_a_volume_the_loop_cannot_write_is_named_with_the_fix(tmp_path, volume):
     assert refused and str(locked) in refused[0], log
     assert f"runs as uid {os.geteuid()}" in refused[0]
     assert "cycle complete" not in log, "the cycle carried on into a sync that could only fail"
+
+
+def test_a_stop_while_the_sleep_starts_is_not_slept_through(tmp_path):
+    """A TERM that landed between the last check of `running` and `wait` ran its trap first, so
+    `wait` then sat out the whole interval: `docker stop` waited for its SIGKILL, and tests
+    paid 10s each time the race was hit. A stubbed `date` sends the TERM from inside the
+    "sleeping" log line itself, which is that window, every time."""
+    calibration = tmp_path / "calibration"
+    calibration.mkdir()
+    logged = _run_cycles(calibration).splitlines()
+    sleeping_call = next(i for i, line in enumerate(logged, start=1) if "sleeping" in line)
+
+    run = tmp_path / "run"
+    run.mkdir()
+    env = _loop_env(run)
+    calls = run / "date-calls"
+    stub = run / "bin" / "date"
+    # Only the calls log() makes count: the loop also asks `date +%s` for the verify stamp.
+    stub.write_text(
+        "#!/bin/sh\n"
+        'if [ "$*" = "-u +%FT%TZ" ]; then\n'
+        f"  echo x >> '{calls}'\n"
+        f'  [ "$(wc -l < \'{calls}\')" -eq {sleeping_call} ] && kill -TERM "$PPID"\n'
+        "fi\n"
+        f'exec {shutil.which("date")} "$@"\n',
+        encoding="utf-8",
+    )
+    stub.chmod(0o755)
+
+    proc = _start(env)
+    try:
+        # The loop's exit, not the end of its output: the sleep it started still holds the pipe.
+        proc.wait(timeout=10)
+        exited = True
+    except subprocess.TimeoutExpired:
+        exited = False
+    _stop(proc)
+    out = proc.stdout.read()
+    proc.stdout.close()
+    print(out)
+    assert exited, f"the loop slept through a stop requested as its sleep began:\n{out}"
+    lines = out.splitlines()
+    assert any("sleeping" in line for line in lines) and "stopping" in out, "the TERM did not land where intended"
+    assert lines[-1].endswith("exited cleanly"), out

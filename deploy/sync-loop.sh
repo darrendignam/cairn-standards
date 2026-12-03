@@ -239,7 +239,13 @@ running=1
 # to a temp file and renamed, SHA256SUMS is written before provenance.json so an interrupted
 # pair looks stale rather than current, and stranded temp files are reaped on the next run.
 # A kill mid-cycle therefore loses work, never corrupts what is already published.
-trap 'log "stopping"; running=0' TERM INT
+#
+# The trap also ends the sleep itself, because a TERM that lands after the loop last checked
+# `running` but before `wait` begins has already run its trap, and `wait` would then sit out
+# the whole interval while `docker stop` waited for its SIGKILL. SIGKILL rather than TERM: a
+# sleep only just forked still carries this shell's handler until it execs, and swallows TERM.
+sleeper=
+trap 'log "stopping"; running=0; [ -z "$sleeper" ] || kill -KILL "$sleeper" 2>/dev/null' TERM INT
 
 while [ "$running" -eq 1 ]; do
   now="$(date -u +%s)"
@@ -291,7 +297,11 @@ while [ "$running" -eq 1 ]; do
   [ "$running" -eq 1 ] || break
   log "sleeping ${SYNC_INTERVAL}s"
   sleep "$SYNC_INTERVAL" &
-  wait $! || true
+  sleeper=$!
+  # A TERM that arrived while the sleep was being started ran its trap before there was a
+  # sleep to end, so ask again; one that arrives from here on ends the sleep from the trap.
+  [ "$running" -eq 1 ] && { wait "$sleeper" || true; }
+  sleeper=
 done
 
 log "exited cleanly"

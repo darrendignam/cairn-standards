@@ -76,10 +76,12 @@ listed. Withdrawing is what you do when an upstream tag has moved or gone.
   from the manifest alone if its directory is ever lost. Pin a branch and that property is
   gone: a restored volume republishes branch-tip bytes under a write-once URL and records them
   as what was published. Nothing in Cairn can catch that, so it is a review responsibility.
-- **A withdrawn publication is dormant.** The syncer does not fetch it, compare it, or write to
-  it. Withdrawing is exactly what an operator does when an upstream ref has gone, so probing it
-  anyway would fail that whole standard on every verify pass for ever, with no way out - the
-  manifest cannot drop a published release either.
+- **A withdrawn publication is dormant.** The syncer does not fetch it, compare it, or touch its
+  files. The one write is the `served` field of its `provenance.json`, kept in step with the
+  manifest so the record never claims to be served while nginx answers 410. Withdrawing is
+  exactly what an operator does when an upstream ref has gone, so probing it anyway would fail
+  that whole standard on every verify pass for ever, with no way out - the manifest cannot drop
+  a published release either.
 - **A major line's `latest` cannot be a withdrawn release.** Validation rejects it, because
   `latest` is what the major-line URL resolves to. It *can* be a draft; that is the normal
   pre-release state, so `/eaf/v1` may legitimately resolve to a draft that is tracking a branch.

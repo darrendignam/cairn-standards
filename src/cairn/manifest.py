@@ -15,9 +15,9 @@ from jsonschema import Draft202012Validator
 from . import BASE_URL
 from .config import GENERATED_NAMES, RESERVED_IDS, RULES_SEGMENT, schema_path, standards_dir
 from .util import (
-    _SAFE_ARTIFACT_NAME,
     DecodeError,
     is_dated_revision,
+    is_safe_artifact_name,
     is_semver,
     media_type_for,
     read_text,
@@ -690,7 +690,7 @@ def _semantic_checks(std: Standard, manifest_file: Path) -> list[str]:
             # that editors and other validators agree with us, and there `$` also matches before
             # a trailing newline; this anchor does not. The name is joined onto the unit's
             # directory and handed to atomic_write() and unlink().
-            if not _SAFE_ARTIFACT_NAME.match(art.name):
+            if not is_safe_artifact_name(art.name):
                 errors.append(
                     f"{rel.noun} {rel.slug}: artifact name {art.name!r} is not a bare filename"
                 )
