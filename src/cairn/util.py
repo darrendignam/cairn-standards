@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import fcntl
 import hashlib
+import ipaddress
 import os
 import re
 import tempfile
@@ -101,6 +102,54 @@ class ResponseTooLarge(httpx.TransportError):
     """A response declared, or delivered, more bytes than any artifact Cairn serves should have."""
 
 
+class NonPublicAddress(httpx.TransportError):
+    """A response came from an address off the public internet, or one the transport did not report.
+
+    A manifest names its `from: url` hosts freely and any upstream can redirect, so without this
+    a host could point the syncer at loopback, the private network around it or a cloud metadata
+    endpoint, and Cairn would publish whatever answered at a public URL on every cycle.
+    """
+
+
+# IPv6 spellings of an IPv4 address, judged as the address they reach. A dual-stack socket
+# connects to an IPv4-mapped address over IPv4, so `::ffff:127.0.0.1` is loopback, and a NAT64
+# gateway translates its well-known prefix to the IPv4 address in the last 32 bits.
+_IPV4_CARRYING_NETWORKS = (
+    ipaddress.IPv6Network("::ffff:0:0/96"),
+    ipaddress.IPv6Network("64:ff9b::/96"),
+)
+
+
+def is_public_address(address: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    """Whether *address* is on the public internet rather than anywhere near the syncer.
+
+    `is_global` alone is not the test. Python counts multicast and IPv6 site-local addresses as
+    global, and both IPv6 forms above fall inside the reserved `::/8`, which would refuse every
+    public address reached through them.
+    """
+    if isinstance(address, ipaddress.IPv6Address):
+        if any(address in network for network in _IPV4_CARRYING_NETWORKS):
+            return is_public_address(ipaddress.IPv4Address(int(address) & 0xFFFF_FFFF))
+        if address.is_site_local:
+            return False
+    return address.is_global and not (address.is_multicast or address.is_reserved)
+
+
+def _peer_address(response: httpx.Response) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
+    """The address the socket behind *response* is connected to, or None if it cannot be told.
+
+    Taken from the connection rather than from a lookup of the URL's host, because a lookup made
+    to check the name is not the one made to connect: a hostile DNS server answers the first
+    with a public address and the second with 127.0.0.1.
+    """
+    stream = response.extensions.get("network_stream")
+    try:
+        peer = stream.get_extra_info("server_addr") if stream is not None else None
+        return ipaddress.ip_address(peer[0]) if peer else None
+    except (OSError, ValueError):
+        return None
+
+
 class _BoundedStream(httpx.SyncByteStream):
     def __init__(self, inner: httpx.SyncByteStream, request: httpx.Request, deadline: float, clock) -> None:
         self._inner = inner
@@ -127,30 +176,60 @@ class _BoundedStream(httpx.SyncByteStream):
 
 
 class _BoundedTransport(httpx.BaseTransport):
-    """Applies MAX_RESPONSE_BYTES and RESPONSE_DEADLINE_SECONDS to every response, hop by hop."""
+    """Applies the address policy, MAX_RESPONSE_BYTES and RESPONSE_DEADLINE_SECONDS, hop by hop.
 
-    def __init__(self, inner: httpx.BaseTransport, clock=time.monotonic) -> None:
+    httpx calls a transport once per redirect hop, so every hop's address is checked, after the
+    response headers arrive and before its body is read or its redirect followed.
+    """
+
+    def __init__(
+        self, inner: httpx.BaseTransport, clock=time.monotonic, address_allowed=is_public_address
+    ) -> None:
         self._inner = inner
         self._clock = clock
+        self._address_allowed = address_allowed
 
     def handle_request(self, request: httpx.Request) -> httpx.Response:
         deadline = self._clock() + RESPONSE_DEADLINE_SECONDS
         response = self._inner.handle_request(request)
+        try:
+            self._admit(request, response)
+        except httpx.TransportError:
+            response.close()
+            raise
+        response.stream = _BoundedStream(response.stream, request, deadline, self._clock)
+        return response
+
+    def _admit(self, request: httpx.Request, response: httpx.Response) -> None:
+        address = _peer_address(response)
+        if address is None:
+            # Refused rather than waved through: a dependency upgrade that stopped reporting the
+            # peer would otherwise switch this check off without a single failing fetch.
+            raise NonPublicAddress(
+                f"{request.url.host} answered from an address the transport did not report",
+                request=request,
+            )
+        if not self._address_allowed(address):
+            raise NonPublicAddress(
+                f"{request.url.host} answered from {address}, which is not a public address",
+                request=request,
+            )
         declared = response.headers.get("Content-Length", "")
         if declared.isdigit() and int(declared) > MAX_RESPONSE_BYTES:
-            response.close()
             raise ResponseTooLarge(
                 f"response declares {declared} bytes, more than {MAX_RESPONSE_BYTES}", request=request
             )
-        response.stream = _BoundedStream(response.stream, request, deadline, self._clock)
-        return response
 
     def close(self) -> None:
         self._inner.close()
 
 
 def http_client(transport: httpx.BaseTransport | None = None) -> httpx.Client:
-    """An HTTP client with our UA, sending GITHUB_TOKEN (or GH_TOKEN) to GitHub hosts only."""
+    """An HTTP client with our UA, sending GITHUB_TOKEN (or GH_TOKEN) to GitHub hosts only.
+
+    Fetches only from public addresses, on every hop. Passing a *transport* replaces the network
+    but not that check, so a test transport has to say which address answered.
+    """
     token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
     return httpx.Client(
         headers={"User-Agent": USER_AGENT},

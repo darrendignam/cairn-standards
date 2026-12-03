@@ -48,6 +48,7 @@ from .util import (
     DecodeError,
     is_provenance_record_set,
     ModeRepair,
+    NonPublicAddress,
     atomic_write,
     ensure_published_mode,
     http_client,
@@ -294,6 +295,9 @@ def _with_retry(send) -> httpx.Response:
     A response outranks an exception when reporting the outcome. Overwriting the response with
     None on a later attempt lost a 429 or 503 seen on the first, and the caller then reported
     "no response" for what was a rate limit.
+
+    A refused address is never retried, however fast it came back. It is a statement about
+    where the host lives, and asking again only sends the same request inward twice more.
     """
     last_response: httpx.Response | None = None
     last_error: httpx.HTTPError | None = None
@@ -306,6 +310,8 @@ def _with_retry(send) -> httpx.Response:
             ):
                 return resp
             last_response = resp
+        except NonPublicAddress:
+            raise
         except httpx.HTTPError as exc:
             last_error = exc
 

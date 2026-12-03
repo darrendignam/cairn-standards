@@ -136,6 +136,18 @@ Without it, nothing breaks: the commit pinning is best-effort and a sync that ca
 API still succeeds, recording the ref without a commit. But frequent or high-volume syncs can
 be throttled, and the provenance is less complete than it could be.
 
+## Upstreams must be on the public internet
+
+The syncer fetches whatever a manifest names and publishes what comes back, from its own
+position on the network. So it refuses any response, on any redirect hop, from an address that
+is not public: loopback, the private ranges, link-local (including the cloud metadata endpoint
+at 169.254.169.254), IPv6 unique local, and the rest. It judges the address the connection
+actually reached, so DNS cannot point a public-looking name inward.
+
+The cost is that an upstream on the deployment's own network, an internal mirror for example,
+cannot be a source. Such a fetch fails as `fetch failed [NonPublicAddress: ...]` and is not
+retried.
+
 ## When a cycle fails
 
 A failure is reported per standard, not per run. `cairn sync` replicates every standard it can,

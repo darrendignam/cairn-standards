@@ -209,6 +209,13 @@ Every download, from any source, must finish within 300 seconds and stay under 2
 A slower or larger response fails that artifact's standard for the cycle rather than
 holding up the rest of the registry.
 
+Every download, and every redirect it follows, must also come from a public internet address.
+The check is made on the address the connection actually reached, after DNS, so no host can
+steer the syncer at loopback, a private or carrier-grade NAT range, a link-local address such
+as the 169.254.169.254 cloud metadata endpoint, an IPv6 unique local address, or a multicast,
+reserved or unspecified one. A refused address fails the artifact's standard for the cycle and
+is not retried.
+
 ### DTDs are not supported yet
 
 Cairn serves XSD, RELAX NG, NVDL, Schematron, tag libraries and documentation. It does **not**
