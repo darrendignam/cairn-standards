@@ -1,4 +1,4 @@
-# Cairn's MIME table: nginx 1.27's bundled mime.types (2-clause BSD, (c) Igor Sysoev and
+# Cairn's MIME table: nginx 1.30's bundled mime.types (2-clause BSD, (c) Igor Sysoev and
 # Nginx, Inc.), shipped as /etc/nginx/mime.types so the two cannot disagree by accident.
 #
 # Owned rather than included-and-extended, because nginx warns on every config test when a

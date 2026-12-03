@@ -14,6 +14,7 @@ and does not depend on a prior `cairn sync`.
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import socket
 import subprocess
@@ -28,7 +29,11 @@ from cairn.nginx import render_routes
 from cairn.util import _EXT_MEDIA_TYPES, SITE_LOCK_NAME, TEMP_PREFIX
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-NGINX_IMAGE = "nginx:1.27-alpine"
+# Read from the web image's Dockerfile, so these tests always run the nginx that ships and a
+# bump there (Dependabot's, typically) cannot leave them exercising the previous line.
+NGINX_IMAGE = re.search(
+    r"^FROM (nginx:\S+) AS runtime$", (REPO_ROOT / "deploy" / "Dockerfile").read_text(encoding="utf-8"), re.M
+).group(1)
 CONTAINER_NAME = "cairn-contract-test"
 
 

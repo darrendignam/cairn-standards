@@ -27,7 +27,7 @@ RUN --mount=type=secret,id=github_token,required=false \
            cairn validate && cairn all'
 
 # ---------- runtime stage: a small nginx that seeds volumes and self-reloads ----------
-FROM nginx:1.27-alpine AS runtime
+FROM nginx:1.30-alpine AS runtime
 RUN rm -f /etc/nginx/conf.d/default.conf \
  && rm -rf /usr/share/nginx/html/* \
  && mkdir -p /etc/nginx/cairn

@@ -66,7 +66,9 @@ services:
   # Opt-in ingress. Enable with: docker compose --profile tunnel up -d
   # Requires CLOUDFLARE_TUNNEL_TOKEN in deploy/.env (cloudflared errors if it is empty).
   cloudflared:
-    image: cloudflare/cloudflared:latest
+    # Pinned like every other image: `latest` meant a restart could change the ingress with no
+    # commit to show for it. Dependabot proposes new releases.
+    image: cloudflare/cloudflared:2026.11.2
     profiles: ["tunnel"]
     command: tunnel --no-autoupdate run
     environment:
