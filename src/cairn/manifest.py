@@ -400,7 +400,9 @@ def _validator(root: Path) -> Draft202012Validator:
         schema = json.loads(read_text(path))
     except (OSError, DecodeError, json.JSONDecodeError) as exc:
         raise ManifestError(f"{path}: cannot be read as the manifest schema: {exc}") from exc
-    return Draft202012Validator(schema)
+    # Formats are annotations unless a checker is given, so `released: "not a date"` passed.
+    # `uri` needs a third-party parser to be checked; the schema's http(s) pattern covers it.
+    return Draft202012Validator(schema, format_checker=Draft202012Validator.FORMAT_CHECKER)
 
 
 def _build(data: dict[str, Any], directory: Path) -> Standard:

@@ -1,0 +1,108 @@
+"""Manifest fields that reach a page, a link or a fetch, and what they are not allowed to carry.
+
+A manifest arrives as a pull request from anyone, and every field below ends up in rendered
+HTML or in a URL Cairn fetches. Review should catch a hostile value, but these checks make the
+safe outcome structural: a refused manifest rather than a reviewer's attention.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from fakes import MANIFEST, workspace
+
+from cairn.config import site_dir
+from cairn.manifest import ManifestError, load_all
+from cairn.render import render_site
+
+BAD_SCHEMES = [
+    "javascript:alert(document.domain)",
+    "JavaScript:alert(1)",
+    "data:text/html,<script>alert(1)</script>",
+    "file:///etc/passwd",
+    "ftp://example.org/a.xsd",
+    "//example.org/protocol-relative",
+    "example.org/no-scheme",
+    "https://exa mple.org/space",
+]
+
+GOOD_URLS = ["https://example.org/a", "http://example.org/a?b=c#d"]
+
+
+def _with_links(url: str) -> str:
+    return MANIFEST.replace(
+        "steward: { org: Someone }",
+        f'steward: {{ org: Someone }}\nlinks:\n  - {{ label: Spec, url: "{url}" }}',
+    )
+
+
+def _with_homepage(url: str) -> str:
+    return MANIFEST.replace("steward: { org: Someone }", f'steward: {{ org: Someone, homepage: "{url}" }}')
+
+
+def _with_steward_github(url: str) -> str:
+    return MANIFEST.replace("steward: { org: Someone }", f'steward: {{ org: Someone, github: "{url}" }}')
+
+
+def _with_artifact_url(url: str) -> str:
+    return MANIFEST.replace(
+        "{ name: demo.xsd, role: schema, from: repo, path: demo.xsd }",
+        f'{{ name: demo.xsd, role: schema, from: url, url: "{url}" }}',
+    )
+
+
+PLACES = {
+    "links[].url": _with_links,
+    "steward.homepage": _with_homepage,
+    "steward.github": _with_steward_github,
+    "artifacts[].url": _with_artifact_url,
+}
+
+
+def _load(tmp_path: Path, body: str):
+    root = workspace(tmp_path / "ws", {"demo": body})
+    return load_all(root), root
+
+
+@pytest.mark.parametrize("place", PLACES)
+@pytest.mark.parametrize("url", BAD_SCHEMES)
+def test_a_url_that_is_not_http_or_https_is_refused(tmp_path, place, url):
+    body = PLACES[place](url)
+    assert url in body, f"fixture did not substitute {place}"
+    with pytest.raises(ManifestError, match="schema validation failed") as caught:
+        _load(tmp_path, body)
+    print(f"{place} = {url!r} refused with:\n{caught.value}")
+
+
+@pytest.mark.parametrize("place", PLACES)
+@pytest.mark.parametrize("url", GOOD_URLS)
+def test_http_and_https_urls_are_accepted(tmp_path, place, url):
+    standards, _ = _load(tmp_path, PLACES[place](url))
+    assert [s.id for s in standards] == ["demo"]
+
+
+@pytest.mark.parametrize("released", ["not a date", "2026-13-01", "31/07/2026", "2026-07-31T00:00:00"])
+def test_released_must_be_a_calendar_date(tmp_path, released):
+    body = MANIFEST.replace("ref: v1.0.0", f'ref: v1.0.0\n    released: "{released}"')
+    assert released in body
+    with pytest.raises(ManifestError, match="schema validation failed") as caught:
+        _load(tmp_path, body)
+    print(f"released = {released!r} refused with:\n{caught.value}")
+
+
+def test_a_real_release_date_is_accepted(tmp_path):
+    standards, _ = _load(tmp_path, MANIFEST.replace("ref: v1.0.0", 'ref: v1.0.0\n    released: "2026-07-31"'))
+    assert standards[0].releases[0].released == "2026-07-31"
+
+
+def test_the_summary_is_escaped_when_there_is_no_overview(tmp_path):
+    hostile = "<img src=x onerror=alert(1)> & <b>bold</b>"
+    standards, root = _load(tmp_path, MANIFEST.replace("summary: A demo standard.", f'summary: "{hostile}"'))
+    assert standards[0].content_dir is None or not (standards[0].content_dir / "overview.md").exists()
+
+    render_site(standards, root, log=lambda *a: None)
+    page = (site_dir(root) / "demo" / "index.html").read_text()
+
+    assert "<img src=x" not in page, "the summary reached the page as markup"
+    assert "&lt;img src=x onerror=alert(1)&gt; &amp; &lt;b&gt;bold&lt;/b&gt;" in page

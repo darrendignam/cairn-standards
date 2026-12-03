@@ -236,6 +236,9 @@ reliable and raises the rate limit, but it is not required.
 ## What validation checks
 
 `cairn validate` runs the JSON Schema first, then consistency checks the schema cannot express.
+The schema step also enforces formats: `released` must be a calendar date (`YYYY-MM-DD`), and
+every URL a page links to or Cairn downloads (`links[].url`, `steward.homepage`,
+`steward.github`, an artifact's `url`) must be an absolute `http://` or `https://` URL.
 A manifest can be perfectly schema-valid and still fail these:
 
 - `id` matches the folder name
