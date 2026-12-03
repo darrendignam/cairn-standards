@@ -303,6 +303,10 @@ A manifest can be perfectly schema-valid and still fail these:
 - no `repo`, `ref`, `path` or `release_tag` (on the source, a publication or an artifact) has
   an empty, `.` or `..` segment, a backslash, or a percent-encoded separator, any of which
   would fetch from a different repository than the one recorded in provenance
+- every `repo` is a GitHub `owner/name` in ASCII letters, digits and hyphens, with `.` and `_`
+  also allowed in the name. A `github-pages` artifact puts the owner into the host name, so a
+  `#`, `?`, `@` or `:` there would send the fetch to another host. The syncer also refuses a
+  Pages URL that does not land on `<owner>.github.io`
 - each artifact name is a bare filename and is not one Cairn generates
 - a `kind: document` standard has no `rules`, no major line `namespace`, and no XML artifact role
 - a rules revision's label is a real calendar date in ASCII digits, and `applies_to` has a

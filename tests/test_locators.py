@@ -26,7 +26,7 @@ from cairn.manifest import (
     compare_to_baseline,
     load_all,
 )
-from cairn.sync import resolve
+from cairn.sync import SyncError, resolve
 
 XSD = "{ name: demo.xsd, role: schema, from: repo, path: demo.xsd }"
 
@@ -145,3 +145,26 @@ def test_a_user_or_organisation_site_is_served_from_the_root(repo):
     a project site, every artifact resolved to a URL that does not exist."""
     owner = repo.split("/")[0]
     assert _pages(repo) == f"https://{owner}.github.io/docs/a.pdf"
+
+
+@pytest.mark.parametrize(
+    "repo, lands_on",
+    [
+        ("evil.example#/x", "evil.example"),
+        ("evil.example?/x", "evil.example"),
+        ("x@evil.example/y", "evil.example.github.io"),
+        ("evil.example:443/x", None),  # not a URL at all once the owner becomes a port
+    ],
+)
+def test_a_pages_url_that_leaves_the_owners_host_is_never_fetched(repo, lands_on):
+    """The owner is the only manifest value Cairn puts into a host name, and `evil.example#/x`
+    sent the fetch to evil.example while provenance recorded `from: github-pages`. Validation
+    refuses such a repo; the syncer refuses the URL too, for a manifest that skipped the gate.
+    Built without validation on purpose, since that is the case this guard is for."""
+    with pytest.raises(SyncError) as caught:
+        _pages(repo)
+    print(f"{repo!r} refused with: {caught.value}")
+    if lands_on:
+        assert f"would be fetched from {lands_on!r}" in str(caught.value)
+    else:
+        assert "is not a URL Cairn can fetch" in str(caught.value)

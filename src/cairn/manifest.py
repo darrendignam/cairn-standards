@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
@@ -554,6 +555,14 @@ def _leaves_its_repository(value: str) -> bool:
     return any(segment in ("", ".", "..") for segment in value.split("/"))
 
 
+# What GitHub allows in an owner and a repository name, in ASCII. A github-pages artifact puts the
+# owner into the host name, https://<owner>.github.io, so a `#`, `?`, `@` or `:` there ends the
+# host early and the fetch goes wherever the manifest says, while provenance still records
+# `from: github-pages`: `evil.example#/x` fetched from evil.example. The schema's pattern only
+# asks for one slash and no whitespace, and lets a trailing newline through besides.
+_GITHUB_REPO = re.compile(r"\A[A-Za-z0-9-]+/[A-Za-z0-9._-]+\Z")
+
+
 def _locator_checks(std: Standard) -> list[str]:
     def check(where: str, field_name: str, value: str | None) -> list[str]:
         if value is None or not _leaves_its_repository(value):
@@ -563,13 +572,23 @@ def _locator_checks(std: Standard) -> list[str]:
             f"separator, so it would fetch from outside the repository it names"
         ]
 
+    def check_repo(where: str, value: str | None) -> list[str]:
+        if value is None or _GITHUB_REPO.match(value):
+            return []
+        return [
+            f"{where}: repo {value!r} is not a GitHub owner/name (ASCII letters, digits and '-', "
+            f"plus '.' and '_' in the name), so it could send the fetch to another host"
+        ]
+
     errors = check("source", "repo", std.source.repo) + check("source", "ref", std.source.ref)
+    errors += check_repo("source", std.source.repo)
     for pub in std.publications():
         errors += check(f"{pub.noun} {pub.slug}", "ref", pub.ref)
         for art in pub.artifacts:
             where = f"{pub.noun} {pub.slug} artifact '{art.name}'"
             for field_name in ("repo", "ref", "path", "release_tag"):
                 errors += check(where, field_name, getattr(art, field_name))
+            errors += check_repo(where, art.repo)
     return errors
 
 

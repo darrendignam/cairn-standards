@@ -140,6 +140,53 @@ def test_a_release_asset_tag_that_walks_out_is_refused(tmp_path):
         _load(tmp_path, body)
 
 
+# Each one passes the schema's `^[^/\s]+/[^/\s]+$`, and each ends the host early once the owner is
+# put into https://<owner>.github.io.
+HOST_STEERING_REPOS = [
+    "evil.example#/x",
+    "evil.example?/x",
+    "x@evil.example/y",
+    "evil.example:443/x",
+    "owner/repo#x",
+    "ówner/repo",
+    "owner/repo\n",     # the schema's `$` matches before a trailing newline
+]
+
+def _yaml_string(value: str) -> str:
+    """A double-quoted YAML scalar holding *value* exactly, newline included."""
+    return '"' + value.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n") + '"'
+
+
+REPO_PLACES = {
+    "source.repo": lambda quoted: MANIFEST.replace("repo: owner/repo,", f"repo: {quoted},"),
+    "artifact repo": lambda quoted: MANIFEST.replace(
+        ARTIFACT, f"{{ name: demo.pdf, role: documentation, from: github-pages, path: demo.pdf, repo: {quoted} }}"
+    ),
+}
+
+
+@pytest.mark.parametrize("place", REPO_PLACES)
+@pytest.mark.parametrize("repo", HOST_STEERING_REPOS, ids=repr)
+def test_a_repo_that_could_steer_the_fetch_to_another_host_is_refused(tmp_path, place, repo):
+    """`evil.example#/x` resolved to https://evil.example#.github.io/x/..., which is a request to
+    evil.example, while provenance recorded `from: github-pages`. `_leaves_its_repository`
+    looks for traversal and never considered the host."""
+    quoted = _yaml_string(repo)
+    body = REPO_PLACES[place](quoted)
+    assert quoted in body, f"fixture did not substitute {place}"
+    with pytest.raises(ManifestError, match="could send the fetch to another host") as caught:
+        _load(tmp_path, body)
+    print(f"{place} = {repo!r} refused with:\n{caught.value}")
+
+
+@pytest.mark.parametrize(
+    "repo", ["SAA-SDT/eas-schemas", "openpreserve/cairn-standards", "owner/owner.github.io", "a1/b_c.d-e"]
+)
+def test_an_ordinary_github_repo_is_accepted(tmp_path, repo):
+    standards, _ = _load(tmp_path, MANIFEST.replace("repo: owner/repo,", f"repo: {repo},"))
+    assert standards[0].source.repo == repo
+
+
 @pytest.mark.parametrize("ref", ["main", "v1.0.0", "release/2026-07", "EAS-2026-07", "a1b2c3d"])
 @pytest.mark.parametrize("path", ["demo.xsd", "xml-schemas/ead/ead.xsd", ".github/x.xsd", "v1.2/demo.xsd"])
 def test_ordinary_refs_and_paths_are_accepted(tmp_path, ref, path):
