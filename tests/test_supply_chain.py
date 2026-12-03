@@ -5,11 +5,12 @@ from eroding one convenient edit at a time: a tag-pinned action is mutable code 
 publish job's token, and a floating image tag changes production on a restart with no commit to
 show for it.
 
-The same goes for what the containers may do once running.
+The same goes for what the containers may do once running, and for what reaches the builder.
 """
 
 from __future__ import annotations
 
+import posixpath
 import re
 import tomllib
 from pathlib import Path
@@ -149,6 +150,73 @@ def test_no_overlay_changes_what_a_container_may_do(compose):
         touched = sorted(PRIVILEGE_KEYS & set(service))
         print(f"{compose.name}: {name} sets {touched or 'none of them'}")
         assert not touched, f"{compose.name}: {name} sets {touched}; set them in docker-compose.yml"
+
+
+# --- the build context -------------------------------------------------------------------------
+
+DOCKERIGNORE = REPO_ROOT / ".dockerignore"
+
+
+def _ignore_rules() -> list[tuple[bool, re.Pattern]]:
+    """.dockerignore as Docker reads it: each pattern cleaned, `**` spanning directories, `*`
+    and `?` stopping at a slash, and `!` re-including. Character classes are not translated,
+    because the file uses none."""
+    rules = []
+    for line in DOCKERIGNORE.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        negated = line.startswith("!")
+        pattern = posixpath.normpath(line.removeprefix("!").strip()).lstrip("/")
+        translated = re.sub(
+            r"\*\*/|\*\*|\*|\?|[^*?]+",
+            lambda m: {"**/": "(?:.*/)?", "**": ".*", "*": "[^/]*", "?": "[^/]"}.get(m.group(0))
+            or re.escape(m.group(0)),
+            pattern,
+        )
+        rules.append((negated, re.compile(translated + r"\Z")))
+    return rules
+
+
+def _excluded_from_context(path: str) -> bool:
+    """The last rule matching the path, or any directory above it, decides."""
+    parts = path.split("/")
+    candidates = ["/".join(parts[:depth]) for depth in range(1, len(parts) + 1)]
+    excluded = False
+    for negated, rule in _ignore_rules():
+        if any(rule.match(candidate) for candidate in candidates):
+            excluded = not negated
+    return excluded
+
+
+@pytest.mark.parametrize(
+    "path",
+    [".env", "deploy/.env", "deploy/.env.production", ".claude/settings.local.json",
+     ".claude/worktrees/other/deploy/.env"],
+)
+def test_secrets_stay_out_of_the_build_context(path):
+    """deploy/.env holds the tunnel and GitHub tokens. No image copies it, but the whole build
+    context is sent to the builder, which may be remote."""
+    excluded = _excluded_from_context(path)
+    print(f"{path}: {'excluded' if excluded else 'SENT TO THE BUILDER'}")
+    assert excluded, f"{path} is sent to the builder with every image build"
+
+
+@pytest.mark.parametrize("dockerfile", ["Dockerfile", "Dockerfile.syncer"])
+def test_the_build_context_still_holds_everything_the_images_copy(dockerfile):
+    """A rule broad enough to catch every secret can catch a file a COPY needs: the build fails,
+    or, for a directory, the image quietly ships without part of it."""
+    assert _excluded_from_context("tests/test_cli.py"), "the matcher misreads .dockerignore"
+    copies = re.findall(r"^COPY (?!--from=)(.+)$", (REPO_ROOT / "deploy" / dockerfile).read_text(encoding="utf-8"), re.M)
+    sources = [source for line in copies for source in [p for p in line.split() if not p.startswith("--")][:-1]]
+    assert sources, f"no COPY read from {dockerfile}, so this test is reading it wrongly"
+    for source in sources:
+        root = REPO_ROOT / source
+        files = [root] if root.is_file() else [p for p in root.rglob("*") if p.is_file() and "__pycache__" not in p.parts]
+        dropped = [str(p.relative_to(REPO_ROOT)) for p in files if _excluded_from_context(str(p.relative_to(REPO_ROOT)))]
+        print(f"{dockerfile}: COPY {source} ({len(files)} file(s), {len(dropped)} excluded)")
+        assert files, f"{dockerfile} copies {source}, which does not exist"
+        assert not dropped, f"{dockerfile} copies {source}, but .dockerignore drops {dropped}"
 
 
 # --- the Python dependency locks ---------------------------------------------------------------

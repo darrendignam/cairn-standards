@@ -8,3 +8,10 @@ dist/
 .pytest_cache/
 tests/
 emails/
+
+# Secrets stay out of the build context. No image copies them, but the whole context is sent to
+# the builder, which may be remote: deploy/.env holds the tunnel and GitHub tokens, and .claude/
+# holds local tool settings and extra worktrees, each with its own copy of every file.
+**/.env
+**/.env.*
+.claude/
