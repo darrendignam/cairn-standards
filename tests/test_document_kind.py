@@ -7,10 +7,15 @@ nothing declares it, so it carries no namespace, no RDDL and no XML roles.
 
 from __future__ import annotations
 
+import json
+
 import pytest
 from fakes import workspace
 
+from cairn.cli import main
+from cairn.config import site_dir
 from cairn.manifest import SCHEMA_ROLES, Kind, ManifestError, compare_to_baseline, load_all
+from cairn.nginx import render_routes
 
 DOCUMENT = """
 id: model
@@ -109,3 +114,49 @@ def test_the_kind_of_a_standard_in_draft_may_still_change(tmp_path):
     after = _load(tmp_path, draft.replace("kind: document\n", ""), "after")
 
     assert compare_to_baseline(after, before) == []
+
+
+# --- how a document standard is served ------------------------------------------------------------
+
+def _built(tmp_path):
+    """Render a document standard into the workspace's site, with no sync: nothing here fetches."""
+    root = workspace(tmp_path / "ws", {"model": _document()})
+    assert main(["build", "--root", str(root)]) == 0
+    return root, site_dir(root)
+
+
+def test_its_major_line_redirects_to_the_latest_release(tmp_path):
+    (std,) = _load(tmp_path, _document())
+    routes = render_routes([std])
+    print(routes)
+
+    assert "location = /model/v1 { return 303 /model/v1.0.0; }" in routes
+    assert "_ns" not in routes and "cairn_vary" not in routes, "a document has no namespace to negotiate"
+    assert 'location ~ "^/model/v1/(?<cairn_rest>.+)$" { return 303 /model/v1.0.0/$cairn_rest; }' in routes
+
+
+def test_it_renders_no_namespace_document_and_no_namespace_anywhere(tmp_path):
+    root, site = _built(tmp_path)
+
+    assert not (site / "model" / "_ns").exists()
+    standard_page = (site / "model" / "index.html").read_text(encoding="utf-8")
+    release_page = (site / "model" / "v1.0.0" / "index.html").read_text(encoding="utf-8")
+    for page in (standard_page, release_page):
+        assert "Namespace" not in page and "RDDL" not in page
+    assert "redirects to the newest v1.x.y" in standard_page
+
+
+def test_the_catalog_says_what_kind_it_is_and_claims_no_namespace(tmp_path):
+    _, site = _built(tmp_path)
+    (entry,) = json.loads((site / "catalog.json").read_text(encoding="utf-8"))["standards"]
+
+    assert entry["kind"] == "document"
+    assert all("namespace" not in line for line in entry["major_lines"]), entry["major_lines"]
+
+
+def test_the_sitemap_lists_the_release_but_not_the_redirect(tmp_path):
+    _, site = _built(tmp_path)
+    sitemap = (site / "sitemap.xml").read_text(encoding="utf-8")
+
+    assert "/model/v1.0.0</loc>" in sitemap
+    assert "/model/v1</loc>" not in sitemap

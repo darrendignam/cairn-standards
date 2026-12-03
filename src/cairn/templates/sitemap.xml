@@ -8,7 +8,10 @@
      the history stays in the manifest, which is for ever. They remain listed for a reader on
      the standard's landing page, which is where "this existed and is gone" belongs. #}
   {% for ml in std.sorted_major_lines() %}
+  {# A document standard's major-line URL is a redirect, which a sitemap must not list. #}
+  {% if std.has_namespace %}
   <url><loc>{{ base_url }}/{{ std.id }}/v{{ ml.major }}</loc></url>
+  {% endif %}
   {% for rules in std.sorted_rules(ml.major) if rules.is_served %}
   <url><loc>{{ base_url }}/{{ std.id }}/{{ rules.slug }}</loc></url>
   {% endfor %}

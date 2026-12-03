@@ -6,7 +6,9 @@
   <h1>{{ std.title }} <span class="note">v{{ rel.version }}</span> <span class="badge {{ rel.label }}">{{ rel.label }}</span></h1>
 
   <dl class="kv">
+    {% if std.has_namespace %}
     <dt>Namespace</dt><dd><code>{{ std.namespace_for(rel.major) }}</code></dd>
+    {% endif %}
     <dt>Major line</dt><dd><a href="/{{ std.id }}/v{{ rel.major }}">/{{ std.id }}/v{{ rel.major }}</a> (tracks latest v{{ rel.major }}.x.y)</dd>
     {% if std.based_on %}<dt>Based on</dt><dd>{{ std.based_on }}</dd>{% endif %}
     {% if rel.released %}<dt>Released</dt><dd>{{ rel.released }}</dd>{% endif %}
