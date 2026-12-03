@@ -71,7 +71,9 @@ Two consequences follow, and both are firm:
   release folders.
 - **The negotiation is nginx's, not the application's.** It is an `Accept`-header map.
   `text/html` is tested first because browsers send both `text/html` and `application/xml` in
-  one header, and a person should get the page.
+  one header, and a person should get the page. Both answers carry `Vary: Accept`, so a cache in
+  front (Cloudflare, a reverse proxy) keeps them apart rather than serving the first one it saw
+  to everyone. No other URL varies on `Accept`.
 
 A major line may declare an explicit `namespace:` in the manifest when the standard's real,
 externally-fixed namespace URI differs from the default. That changes what is **displayed and

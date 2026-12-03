@@ -275,7 +275,14 @@ def test_the_draft_marker_the_routes_set_is_the_one_the_cache_map_reads():
         releases=[Release(version="1.0.0", lifecycle=Lifecycle.DRAFT, artifacts=[
             Artifact(name="demo.xsd", role="schema", from_="repo", path="demo.xsd")])],
     )
-    generated = re.findall(r"set (\$[a-z_]+) ", render_routes([draft]))
+    published = dataclasses.replace(
+        draft, releases=[dataclasses.replace(draft.releases[0], lifecycle=Lifecycle.PUBLISHED, ref="v1.0.0")]
+    )
+    # Only what a draft adds over the same release published. Other variables are set for
+    # other reasons (`$cairn_vary` on every namespace URL), and are not the draft's marker.
+    generated = set(re.findall(r"set (\$[a-z_]+) ", render_routes([draft]))) - set(
+        re.findall(r"set (\$[a-z_]+) ", render_routes([published]))
+    )
     assert generated, "no draft is marked at all; every draft would be cached as immutable"
 
     source = next(line for line in _cache_map() if line.strip().endswith("$cairn_cache {"))

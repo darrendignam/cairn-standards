@@ -221,6 +221,26 @@ def test_the_mime_table_loads_without_warnings():
     assert "[warn]" not in checked.stderr, checked.stderr
 
 
+def _vary(resp) -> set[str]:
+    return {token.strip().lower() for value in resp.headers.get_list("vary") for token in value.split(",")}
+
+
+@pytest.mark.parametrize("accept, status", [("text/html", 200), ("application/xml", 303)])
+def test_the_negotiated_namespace_url_varies_on_accept(client, accept, status):
+    """`/<id>/vN` answers a page or a redirect depending on Accept. Without `Vary: Accept` a
+    shared cache keeps whichever it saw first: browsers get the 303, or XML tools the page."""
+    resp = client.get("/demo/v1", headers={"Accept": accept})
+    assert resp.status_code == status
+    assert "accept" in _vary(resp), resp.headers.get_list("vary")
+    assert resp.headers["access-control-allow-origin"] == "*", "the Vary header displaced CORS"
+
+
+def test_urls_that_do_not_negotiate_do_not_vary_on_accept(client):
+    for path in ("/demo/v1.0.0/demo.xsd", "/demo/v1.0.0", "/demo"):
+        resp = client.get(path, headers={"Accept": "application/xml"})
+        assert "accept" not in _vary(resp), (path, resp.headers.get_list("vary"))
+
+
 def test_a_schema_carries_no_charset_of_ours(client):
     """Under RFC 7303 a charset on the header overrides the XML declaration, so labelling a
     schema utf-8 would make a conforming client misread any schema that is not."""

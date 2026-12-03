@@ -94,6 +94,7 @@ def _standard_block(std: Standard) -> str:
         # are content-negotiated straight to the current schema.
         lines += [
             f"location = /{std.id}/v{v} {{",
+            f"    set $cairn_vary Accept;",
             f"    if ($cairn_wants_xml) {{ return 303 /{std.id}/v{latest}/{_schema_name(std, latest)}; }}",
             f"    default_type application/xhtml+xml;",
             f"    try_files /{std.id}/_ns/v{v}.xhtml =404;",
