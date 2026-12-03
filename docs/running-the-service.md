@@ -56,11 +56,22 @@ logged, and it is retried on the next poll once corrected. If the web container 
 such a file (a restart, or a redeploy), it keeps a copy as `cairn-routes.conf.rejected` and
 starts on the routes baked into its image instead of refusing to start.
 
-**Frozen bytes, every 24 hours.** Every `VERIFY_INTERVAL`, and on the first cycle after any
-restart, the cycle runs `cairn sync --verify` instead of a plain sync. This re-fetches frozen
-artifacts and compares them against the recorded SHA-256, because an ordinary sync skips them
-entirely and would never notice an upstream re-tag. The stamp for this lives beside the routes
-file so it survives restarts.
+**Frozen bytes, every 24 hours.** Once `VERIFY_INTERVAL` has passed since the last verify pass
+that ran to the end, the cycle runs `cairn sync --verify` instead of a plain sync. This
+re-fetches frozen artifacts and compares them against the recorded SHA-256, because an ordinary
+sync skips them entirely and would never notice an upstream re-tag.
+
+The time of that pass is kept in a stamp, `.cairn-last-verify`, beside the routes file, and it
+survives restarts on purpose: a restart or a redeploy runs a plain sync unless a verify is
+already due, rather than re-downloading every frozen artifact after each crash. The first cycle
+on a fresh routes volume has no stamp, so it verifies; so does one whose stamp is in the future,
+after the clock has stepped back. To force a verify, delete the stamp and restart the syncer,
+from `deploy/`:
+
+```bash
+docker compose exec syncer rm /data/conf/.cairn-last-verify
+docker compose restart syncer
+```
 
 **Drifted files.** Once a sync has fetched an artifact and found upstream still agrees with the
 record, it hashes the served copy too and rewrites it if that has drifted. For a draft that
@@ -101,10 +112,12 @@ Two cases need one command, run once:
   after starting the new syncer (it logs `VOLUME NOT WRITABLE` and skips cycles until then):
 
   ```bash
-  docker compose run --rm --no-deps --user 0 --entrypoint chown syncer -R 10001:10001 /data/site /data/conf
+  docker compose run --rm --no-deps --user 0 --cap-add CHOWN --entrypoint chown syncer -R 10001:10001 /data/site /data/conf
   ```
 
-  Add the `repo_data` mount point (`/repo`) to the list in git-pull mode.
+  Add the `repo_data` mount point (`/repo`) to the list in git-pull mode. `--cap-add CHOWN` is
+  needed because the service drops every capability (see below), and without it even root
+  cannot change an owner.
 - **A host directory bind-mounted in place of a volume**: `chown -R 10001:10001` it on the host.
 
 A bind-mounted manifests checkout only has to be readable by uid 10001; it is never written.
@@ -112,13 +125,31 @@ A bind-mounted manifests checkout only has to be readable by uid 10001; it is ne
 `docker compose exec syncer cairn ...` runs as the same user, so a manual run cannot leave
 files the loop is unable to replace.
 
+## What the containers may do
+
+Every service runs with `no-new-privileges` and drops every Linux capability, and web and
+syncer run on a read-only image. `deploy/docker-compose.yml` says why each setting is safe.
+
+- **syncer** needs no capability and writes only to its volumes. In git-pull mode the
+  `repo_data` volume is therefore required: the clone has nowhere else to go, and every cycle
+  fails until it is mounted.
+- **web** gets back the five capabilities its root entrypoint and nginx's master use, and keeps
+  nginx's pid file and temp directories in memory.
+- **cloudflared** needs no capability either. Its image stays writable, because nothing has yet
+  shown that a connected tunnel writes nothing.
+
+`docker compose run` inherits all of this, which is why the chown above adds back the one
+capability it needs.
+
 ## Docker version
 
 Docker Engine 20.10.10 or later. The images are Debian 13 and Alpine based, and earlier engines'
 default seccomp profile refuses system calls their C libraries use (`clone3`, `faccessat2`): the
 syncer cannot start threads, and image builds on that host fail in `apt-get`. On an older engine,
 build the images elsewhere and give only the syncer `security_opt: [seccomp:unconfined]` in a
-`docker-compose.override.yml`, until the engine can be upgraded.
+`docker-compose.override.yml`, until the engine can be upgraded. Compose appends an override's
+`security_opt` to the base file's rather than replacing it, so `no-new-privileges` stays on;
+`docker compose config` shows both.
 
 ## A `GITHUB_TOKEN` is optional but recommended
 
@@ -126,6 +157,15 @@ Public `raw.githubusercontent.com` fetches need no authentication, but the GitHu
 - release-asset lookups, and the best-effort commit pinning that turns a tag into a permanent
 SHA in the provenance record - and all GitHub requests share a rate limit. Setting
 `GITHUB_TOKEN` (or `GH_TOKEN`) lifts that limit. CI and the syncer both pass it through.
+
+The token you supply - in `deploy/.env`, or as the `github_token` secret to an image build -
+must be a **fine-grained personal access token whose repository access is "Public
+repositories"**, which makes it read-only and grants nothing else. Not a classic token, and not
+any token that can read a private repository. It is sent for every repository a manifest names,
+and a manifest is one pull request away: with a token that can read private repositories, a
+manifest naming one has the syncer fetch its files with those credentials and publish them on
+the site, where published bytes are write-once. CI needs nothing from you here: it uses the
+workflow's own token, which is scoped to this repository, and this repository is public.
 
 The token goes to `api.github.com` and `raw.githubusercontent.com` over https, and nowhere
 else. A request that starts at any other host never carries it, even if it is redirected onto

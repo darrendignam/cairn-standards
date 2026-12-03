@@ -28,6 +28,24 @@ services:
     volumes:
       - site_data:/usr/share/nginx/html
       - routes_data:/etc/nginx/cairn
+    # Nothing outside the volumes is written except nginx's pid file and temp directories, so
+    # the image itself is read-only and those two live in memory.
+    read_only: true
+    tmpfs:
+      - /run
+      - /var/cache/nginx
+    # The entrypoint and nginx's master run as root, and need these and no other capability:
+    #   SETUID, SETGID  the master drops its workers to the `nginx` user
+    #   CHOWN           the master hands its temp directories to that user, and the seed copy
+    #                   (cp -a) hands its files to the syncer's uid 10001
+    #   DAC_OVERRIDE    the seed copy, and the ROUTES REJECTED fallback, write into mount
+    #                   points owned by uid 10001 rather than by root
+    #   FOWNER          cp -a then restores modes on files root no longer owns
+    # Each was confirmed by starting the container on fresh volumes without it.
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    security_opt:
+      - no-new-privileges:true
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/healthz"]
@@ -61,6 +79,14 @@ services:
       # - repo_data:/repo
       # bind-mount mode instead:
       # - ../:/repo:ro   # (read-only host checkout; sync writes only to the volumes)
+    # The loop runs as uid 10001 and holds no capability even by default, so dropping them all
+    # costs nothing and leaves a setuid binary in the image nothing to grant. It writes only to
+    # its volumes, which is why the image can be read-only - and why git-pull mode needs the
+    # repo_data mount above: without it the clone has nowhere to go.
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
     restart: unless-stopped
 
   # Opt-in ingress. Enable with: docker compose --profile tunnel up -d
@@ -73,6 +99,12 @@ services:
     command: tunnel --no-autoupdate run
     environment:
       TUNNEL_TOKEN: "${CLOUDFLARE_TUNNEL_TOKEN:-}"
+    # The image runs as uid 65532 with no file capabilities and no setuid binary, so it holds no
+    # capability to lose. Not read_only: whether cloudflared writes anything once connected
+    # cannot be shown without a live tunnel.
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
     depends_on:
       - web
     restart: unless-stopped

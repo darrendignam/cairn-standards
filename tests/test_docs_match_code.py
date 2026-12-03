@@ -22,10 +22,13 @@ from __future__ import annotations
 
 import ast
 import dataclasses
+import html
+import posixpath
 import re
 from pathlib import Path
 
 import pytest
+import yaml
 
 from cairn import cli
 from cairn.config import find_root
@@ -400,3 +403,69 @@ def test_the_docs_agree_with_the_exit_code_a_publication_actually_returns():
         for line in doc.read_text(encoding="utf-8").splitlines():
             if "VERSION PUBLISHED" in line and "exit" in line:
                 assert f"exits {EXIT_ATTENTION}" not in line, f"{doc.name}: {line.strip()}"
+
+
+def test_the_documented_chown_can_change_an_owner():
+    """`docker compose run` takes the service's settings, and the syncer drops every capability,
+    so the recovery command for volumes a root syncer wrote fails with `Operation not
+    permitted` - even as root - unless it adds back the one capability chown uses."""
+    syncer = yaml.safe_load((ROOT / "deploy" / "docker-compose.yml").read_text(encoding="utf-8"))["services"]["syncer"]
+    dropped = set(syncer.get("cap_drop") or [])
+    commands = [line.strip() for line in _runbook_text().splitlines() if "--entrypoint chown" in line]
+    print(f"syncer drops {sorted(dropped)}; documented: {commands}")
+    assert commands, "the runbook no longer says how to hand root-owned volumes to the syncer"
+    if dropped & {"ALL", "CHOWN"}:
+        for command in commands:
+            assert "--cap-add CHOWN" in command, f"this cannot change an owner: {command}"
+
+
+def test_the_stamp_the_runbook_says_to_delete_is_the_one_the_loop_reads():
+    """Forcing a verify means deleting the loop's stamp. A documented path that has drifted from
+    the loop's deletes nothing and says nothing, and the next cycle is a plain sync."""
+    loop = SYNC_LOOP.read_text(encoding="utf-8")
+    stamp_name = re.search(r'VERIFY_STAMP="\$\{VERIFY_STAMP:-\$\(dirname "\$CAIRN_ROUTES_FILE"\)/([^}"]+)\}"', loop)
+    routes = re.search(r"CAIRN_ROUTES_FILE=(\S+)", (ROOT / "deploy" / "Dockerfile.syncer").read_text(encoding="utf-8"))
+    assert stamp_name and routes, "the stamp is no longer kept beside the routes file"
+    stamp = posixpath.join(posixpath.dirname(routes.group(1)), stamp_name.group(1))
+    deletions = re.findall(r"\brm (\S*cairn-last-verify\S*)", _runbook_text())
+    print(f"the loop reads {stamp}; the runbook deletes {deletions}")
+    assert deletions, "the runbook does not say how to force a verify"
+    assert set(deletions) == {stamp}, f"the loop reads {stamp}, but the runbook deletes {deletions}"
+
+
+WITHDRAWN_BESIDE_CURRENT = """
+  - version: 1.0.1
+    lifecycle: published
+    served: false
+    ref: v1.0.1
+    artifacts:
+      - { name: demo.xsd, role: schema, from: repo, path: demo.xsd }
+"""
+
+
+def test_the_410_page_sends_readers_somewhere_that_still_answers(tmp_path):
+    """The 410 page said a withdrawn version's landing page might explain the withdrawal, but
+    the 410 rule covers that page too: `/demo/v1.0.1` answers 410. Every place the page names
+    now has to be served, and has to list the withdrawn version."""
+    from fakes import MANIFEST, workspace
+
+    from cairn.config import site_dir
+    from cairn.manifest import load_all
+    from cairn.nginx import render_routes
+    from cairn.render import render_site
+
+    root = workspace(tmp_path / "ws", {"demo": MANIFEST + WITHDRAWN_BESIDE_CURRENT})
+    standards = load_all(root)
+    render_site(standards, root, log=lambda *a: None)
+    site = site_dir(root)
+    gone = re.findall(r'location ~ "([^"]+)" \{ return 410; \}', render_routes(standards, site))
+    assert any(re.match(rule, "/demo/v1.0.1") for rule in gone), f"the withdrawn release is not 410: {gone}"
+
+    page = (site / "410.html").read_text(encoding="utf-8")
+    named = [html.unescape(code).replace("<standard>", "demo") for code in re.findall(r"<code>([^<]+)</code>", page)]
+    print(f"410 rules {gone}; the 410 page names {named}")
+    assert named, "the 410 page names no page to go to instead"
+    for path in named:
+        assert not any(re.match(rule, path) for rule in gone), f"the 410 page sends readers to {path}, which is 410 too"
+        listing = (site / path.strip("/") / "index.html").read_text(encoding="utf-8")
+        assert "v1.0.1" in listing and "withdrawn" in listing, f"{path} does not list the withdrawn version"
