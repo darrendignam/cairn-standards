@@ -12,26 +12,31 @@ from cairn.config import find_root
 
 
 class FakeResponse:
-    def __init__(self, content: bytes, status: int = 200):
+    def __init__(self, content: bytes, status: int = 200, json_body: dict | None = None):
         self.status_code = status
         self.content = content
+        self._json = json_body or {}
 
     def json(self):
-        return {}
+        return self._json
 
 
 class FakeClient:
     """Answers every GET with fixed bytes, and stands in for the client's context manager.
 
     sync_all owns its client through `with http_client() as client`, so replacing the network
-    means replacing that too.
+    means replacing that too. Every GET is recorded in `requested`, and *json_body* is what
+    `.json()` returns, which is how a release's asset list is answered.
     """
 
-    def __init__(self, content: bytes = b""):
+    def __init__(self, content: bytes = b"", json_body: dict | None = None):
         self._content = content
+        self._json = json_body
+        self.requested: list[str] = []
 
     def get(self, url, headers=None):
-        return FakeResponse(self._content)
+        self.requested.append(url)
+        return FakeResponse(self._content, json_body=self._json)
 
     def head(self, url):
         return FakeResponse(b"")

@@ -39,6 +39,14 @@ SUMS_NAME = "SHA256SUMS"
 # artifact and then overwrite it with its own metadata, leaving SHA256SUMS claiming a checksum
 # for a file that holds the provenance document.
 GENERATED_NAMES = frozenset({RELEASE_PAGE_NAME, PROVENANCE_NAME, SUMS_NAME})
+
+# Top-level paths the site itself owns. A standard's id becomes `/<id>`, so a standard with one
+# of these ids would emit a second `location = /healthz` (nginx refuses the duplicate, and the
+# web container then fails its config test on every start), or share `/assets` with the
+# stylesheet every page loads. deploy/nginx.conf's exact top-level locations are pinned to this
+# set by a test.
+ASSETS_DIRNAME = "assets"
+RESERVED_IDS = frozenset({ASSETS_DIRNAME, "healthz"})
 BUILD_DIRNAME = "build"                     # generated non-served artifacts (nginx conf, ...)
 NGINX_ROUTES_RELPATH = Path("nginx") / "cairn-routes.conf"
 

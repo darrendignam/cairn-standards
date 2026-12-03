@@ -1,11 +1,12 @@
 import json
+import re
 import shutil
 from pathlib import Path
 
 import pytest
 from fakes import workspace
 
-from cairn.config import find_root
+from cairn.config import RESERVED_IDS, find_root
 from cairn.manifest import (
     Lifecycle,
     ManifestError,
@@ -325,3 +326,79 @@ def test_a_baseline_from_before_a_schema_change_fails_legibly(tmp_path):
 
     with pytest.raises(ManifestError, match="predates a schema change"):
         load_standard(d, root=tmp_path)
+
+
+# --- manifests that validate must produce routes nginx accepts ------------------------------
+
+RULES_REVISION = """
+rules:
+  - revision: "2026-07"
+    applies_to: 1
+    tested_against: 1.0.0
+    minimum_version: 1.0.0
+    lifecycle: draft
+    ref: main
+    artifacts:
+      - { name: demo.sch, role: schematron, from: repo, path: demo.sch }
+"""
+
+
+@pytest.mark.parametrize(
+    "field, original",
+    [
+        ("version", "  - version: 1.0.0"),
+        ("latest", "latest: 1.0.0"),
+        ("tested_against", "tested_against: 1.0.0"),
+        ("minimum_version", "minimum_version: 1.0.0"),
+    ],
+)
+def test_a_version_with_a_trailing_newline_is_refused(tmp_path, field, original):
+    """The schema's `$` matches before a final newline, so `1.0.0\\n` validated. A version is
+    written into comments in the generated routes file, where the newline split one and left
+    a bare line nginx refused: the reload kept the old config, and the next restart failed."""
+    body = VALID + RULES_REVISION
+    assert body.count(original) == 1, original
+    broken = body.replace(original, original.replace("1.0.0", '"1.0.0\\n"'))
+    with pytest.raises(ManifestError, match="is not a version of the form X.Y.Z") as caught:
+        load_all(_workspace(tmp_path, "ws", broken))
+    print(caught.value)
+
+
+def test_a_duplicate_major_line_is_refused(tmp_path):
+    broken = VALID.replace(
+        "major_lines: [ { major: 1, latest: 1.0.0 } ]",
+        "major_lines: [ { major: 1, latest: 1.0.0 }, { major: 1, latest: 1.0.0 } ]",
+    )
+    with pytest.raises(ManifestError, match="duplicate major_lines entries: v1") as caught:
+        load_all(_workspace(tmp_path, "ws", broken))
+    print(caught.value)
+
+
+@pytest.mark.parametrize("reserved", sorted(RESERVED_IDS))
+def test_an_id_the_site_already_uses_is_refused(tmp_path, reserved):
+    root = workspace(tmp_path / "ws", {reserved: VALID.replace("id: demo", f"id: {reserved}")})
+    with pytest.raises(ManifestError, match=f"id '{reserved}' is reserved") as caught:
+        load_all(root)
+    print(caught.value)
+
+
+def test_every_exact_top_level_nginx_location_is_a_reserved_id():
+    """deploy/nginx.conf cannot import RESERVED_IDS, so it is pinned to it from here. A new
+    `location = /status` there, with no matching entry, would let a standard called `status`
+    emit a duplicate and take the web container down on its next restart."""
+    conf = (ROOT / "deploy" / "nginx.conf").read_text(encoding="utf-8")
+    exact = set(re.findall(r"location\s+=\s+/([A-Za-z0-9_-]+)\s*\{", conf))
+    assert exact, "found no exact top-level locations; the pattern no longer matches nginx.conf"
+    assert exact <= RESERVED_IDS, f"not reserved: {sorted(exact - RESERVED_IDS)}"
+
+
+def test_a_newline_in_version_and_latest_together_is_refused(tmp_path):
+    """The reproduction from the review. Either field alone already failed a consistency check
+    by accident, since `1.0.0\\n` matches no release; both together agree with each other and
+    validated, and only the strict re-check refuses them."""
+    broken = VALID.replace("  - version: 1.0.0", '  - version: "1.0.0\\n"').replace(
+        "latest: 1.0.0", 'latest: "1.0.0\\n"'
+    )
+    with pytest.raises(ManifestError, match="is not a version of the form X.Y.Z") as caught:
+        load_all(_workspace(tmp_path, "ws", broken))
+    print(caught.value)

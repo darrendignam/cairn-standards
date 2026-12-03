@@ -13,7 +13,7 @@ import markdown as md
 from jinja2 import Environment, PackageLoader, select_autoescape
 
 from . import BASE_URL, __version__
-from .config import LATEST_SEGMENT, PROVENANCE_NAME, RELEASE_PAGE_NAME, RULES_SEGMENT, site_dir
+from .config import ASSETS_DIRNAME, LATEST_SEGMENT, PROVENANCE_NAME, RELEASE_PAGE_NAME, RULES_SEGMENT, site_dir
 from .manifest import ManifestError, Publication, Standard
 from .nginx import write_routes
 from .util import DecodeError, atomic_write, is_provenance_record_set, reap_temp_tree, read_text
@@ -234,7 +234,7 @@ def _write(path: Path, content: str) -> None:
 
 
 def _copy_assets(site: Path) -> None:
-    assets_dir = site / "assets"
+    assets_dir = site / ASSETS_DIRNAME
     assets_dir.mkdir(parents=True, exist_ok=True)
     pkg_assets = resources.files("cairn") / "assets"
     for entry in pkg_assets.iterdir():
