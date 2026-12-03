@@ -158,7 +158,7 @@ artifact and then overwrite it with its own metadata.
 | `repo` | `path`, and a ref from somewhere | `raw.githubusercontent.com/<repo>/<ref>/<path>` |
 | `github-pages` | `path` | `https://<owner>.github.io/<name>/<path>` |
 | `release-asset` | `asset` | a file attached to a GitHub Release |
-| `url` | `url` | that absolute URL, verbatim |
+| `url` | `url` | that absolute URL, verbatim, without credentials |
 
 - `repo` needs a ref from somewhere. If none of `artifact.ref`, the publication's `ref`, or
   `source.ref` is set, the sync fails with a clear error. There is no default-branch

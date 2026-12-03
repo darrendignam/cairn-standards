@@ -84,6 +84,11 @@ Public `raw.githubusercontent.com` fetches need no authentication, but the GitHu
 SHA in the provenance record - and all GitHub requests share a rate limit. Setting
 `GITHUB_TOKEN` (or `GH_TOKEN`) lifts that limit. CI and the syncer both pass it through.
 
+The token goes to `api.github.com` and `raw.githubusercontent.com` over https, and nowhere
+else. A request that starts at any other host never carries it, even if it is redirected onto
+GitHub, and a redirect from GitHub to another host drops it. A `from: url` artifact is
+therefore always fetched without credentials, so it has to be public.
+
 Without it, nothing breaks: the commit pinning is best-effort and a sync that cannot reach the
 API still succeeds, recording the ref without a commit. But frequent or high-volume syncs can
 be throttled, and the provenance is less complete than it could be.
