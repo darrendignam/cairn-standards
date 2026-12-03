@@ -169,7 +169,9 @@ Usually a volume written by a different uid.
 **`CONTENT UNREADABLE`** - the optional prose beside a manifest (`content/overview.md`, or a
 publication's notes) could not be read, so those pages fell back to their one-line summary. The
 site is live and every URL resolves; the pages are just missing their descriptions. Fix the
-file's encoding or its permissions.
+file's encoding or its permissions. The same marker covers a file that was refused because it
+is a symbolic link or resolves outside its standard's folder; the `[WARN]` line above it says
+which. Replace the link with the file itself.
 
 **`ROUTES REJECTED`** - printed by the web container, not by `cairn`. nginx refused the
 generated routes file (`cairn-routes.conf`). While running, the container keeps serving its

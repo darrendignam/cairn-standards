@@ -144,13 +144,41 @@ def _artifact_views(std: Standard, rel: Publication, root: Path) -> list[dict]:
     return views
 
 
-def _read_content(path: Path, log, degraded: list[str]) -> str | None:
+def _content_refusal(path: Path, folder: Path) -> str | None:
+    """Why *path* may not be read as prose for the standard in *folder*, or None if it may.
+
+    The folder is resolved on its own rather than through `content/`, so a `content` that is
+    itself a link to somewhere else is caught as well as a link in its place.
+    """
+    if path.is_symlink():
+        return "it is a symbolic link"
+    if not path.resolve().is_relative_to(folder.resolve()):
+        return f"it resolves outside {folder}"
+    return None
+
+
+def _read_content(std: Standard, name: str, log, degraded: list[str]) -> str | None:
     """Optional prose beside a manifest. Unreadable prose must not stop a build.
 
     These files are decoration: the page has a summary to fall back on. Letting a damaged one
     raise would take down the render of every other standard along with it.
+
+    A symbolic link is refused rather than followed, and so is a path that resolves outside the
+    standard's folder. `is_file()` and `read_text()` both follow links, so a committed link named
+    content/overview.md published whatever it pointed at, /proc/self/environ included (#51).
+    `cairn validate` refuses every link under standards/ long before this; this is the same
+    refusal at the point where the bytes are read and published.
     """
-    if not path.is_file():
+    content = std.content_dir
+    if content is None:
+        return None
+    path = content / name
+    if not path.is_symlink() and not path.is_file():
+        return None
+    refused = _content_refusal(path, content.parent)
+    if refused:
+        log(f"  [WARN] {path} was refused and skipped: {refused}")
+        degraded.append(str(path))
         return None
     try:
         return read_text(path)
@@ -161,16 +189,14 @@ def _read_content(path: Path, log, degraded: list[str]) -> str | None:
 
 
 def _overview_html(std: Standard, log, degraded: list[str]) -> str:
-    cd = std.content_dir
-    src = _read_content(cd / "overview.md", log, degraded) if cd else None
+    src = _read_content(std, "overview.md", log, degraded)
     if not src:
         return f"<p>{html.escape(std.summary)}</p>"
     return md.markdown(src, extensions=["extra", "sane_lists", "toc"])
 
 
 def _notes_html(std: Standard, rel: Publication, log, degraded: list[str]) -> str | None:
-    cd = std.content_dir
-    src = _read_content(cd / rel.content_name, log, degraded) if cd else None
+    src = _read_content(std, rel.content_name, log, degraded)
     if src:
         return md.markdown(src, extensions=["extra"])
     if rel.notes:

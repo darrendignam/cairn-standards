@@ -276,7 +276,7 @@ def cmd_build(args, standards=None) -> int:
     if degraded:
         print(
             f"\n{Marker.CONTENT_UNREADABLE}: {degraded} page(s) fell back to their one-line summary because\n"
-            f"  prose beside the manifest could not be read. The pages are live but incomplete.",
+            f"  prose beside the manifest could not be read or was refused. The pages are live but incomplete.",
             file=sys.stderr,
         )
     removed = [r.path for r in removed_from_manifest(standards, site_dir(root)) if r.published]

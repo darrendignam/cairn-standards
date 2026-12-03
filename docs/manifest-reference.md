@@ -283,6 +283,10 @@ every URL a page links to or Cairn downloads (`links[].url`, `steward.homepage`,
 `steward.github`, an artifact's `url`) must be an absolute `http://` or `https://` URL.
 A manifest can be perfectly schema-valid and still fail these:
 
+- nothing under `standards/` is a symbolic link: not `standard.yaml`, not a file in
+  `content/`, not a folder. Git keeps a link as a link, and Cairn would read whatever it points
+  at and could publish it. This is checked before any manifest is read, and CI asks git the
+  same question
 - `id` matches the folder name, and is not `assets` or `healthz`
 - every version (`version`, `latest`, `tested_against`, `minimum_version`) is exactly `X.Y.Z`.
   The schema's pattern lets a trailing newline through, which would break the generated nginx
@@ -318,3 +322,5 @@ field in the manifest does the same job for shorter text.
 
 All of it is optional. A file that cannot be read does not fail the build: the page falls back
 to the one-line summary, and the run reports `CONTENT UNREADABLE` so the omission is not silent.
+A file that is a symbolic link, or resolves outside the standard's folder, is refused the same
+way rather than read; `cairn validate` refuses it before the build gets that far.
