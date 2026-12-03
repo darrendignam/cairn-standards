@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import ast
 import dataclasses
+import posixpath
 import re
 from pathlib import Path
 
@@ -415,3 +416,17 @@ def test_the_documented_chown_can_change_an_owner():
     if dropped & {"ALL", "CHOWN"}:
         for command in commands:
             assert "--cap-add CHOWN" in command, f"this cannot change an owner: {command}"
+
+
+def test_the_stamp_the_runbook_says_to_delete_is_the_one_the_loop_reads():
+    """Forcing a verify means deleting the loop's stamp. A documented path that has drifted from
+    the loop's deletes nothing and says nothing, and the next cycle is a plain sync."""
+    loop = SYNC_LOOP.read_text(encoding="utf-8")
+    stamp_name = re.search(r'VERIFY_STAMP="\$\{VERIFY_STAMP:-\$\(dirname "\$CAIRN_ROUTES_FILE"\)/([^}"]+)\}"', loop)
+    routes = re.search(r"CAIRN_ROUTES_FILE=(\S+)", (ROOT / "deploy" / "Dockerfile.syncer").read_text(encoding="utf-8"))
+    assert stamp_name and routes, "the stamp is no longer kept beside the routes file"
+    stamp = posixpath.join(posixpath.dirname(routes.group(1)), stamp_name.group(1))
+    deletions = re.findall(r"\brm (\S*cairn-last-verify\S*)", _runbook_text())
+    print(f"the loop reads {stamp}; the runbook deletes {deletions}")
+    assert deletions, "the runbook does not say how to force a verify"
+    assert set(deletions) == {stamp}, f"the loop reads {stamp}, but the runbook deletes {deletions}"

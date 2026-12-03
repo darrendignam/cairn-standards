@@ -56,11 +56,22 @@ logged, and it is retried on the next poll once corrected. If the web container 
 such a file (a restart, or a redeploy), it keeps a copy as `cairn-routes.conf.rejected` and
 starts on the routes baked into its image instead of refusing to start.
 
-**Frozen bytes, every 24 hours.** Every `VERIFY_INTERVAL`, and on the first cycle after any
-restart, the cycle runs `cairn sync --verify` instead of a plain sync. This re-fetches frozen
-artifacts and compares them against the recorded SHA-256, because an ordinary sync skips them
-entirely and would never notice an upstream re-tag. The stamp for this lives beside the routes
-file so it survives restarts.
+**Frozen bytes, every 24 hours.** Once `VERIFY_INTERVAL` has passed since the last verify pass
+that ran to the end, the cycle runs `cairn sync --verify` instead of a plain sync. This
+re-fetches frozen artifacts and compares them against the recorded SHA-256, because an ordinary
+sync skips them entirely and would never notice an upstream re-tag.
+
+The time of that pass is kept in a stamp, `.cairn-last-verify`, beside the routes file, and it
+survives restarts on purpose: a restart or a redeploy runs a plain sync unless a verify is
+already due, rather than re-downloading every frozen artifact after each crash. The first cycle
+on a fresh routes volume has no stamp, so it verifies; so does one whose stamp is in the future,
+after the clock has stepped back. To force a verify, delete the stamp and restart the syncer,
+from `deploy/`:
+
+```bash
+docker compose exec syncer rm /data/conf/.cairn-last-verify
+docker compose restart syncer
+```
 
 **Drifted files.** Once a sync has fetched an artifact and found upstream still agrees with the
 record, it hashes the served copy too and rewrites it if that has drifted. For a draft that
