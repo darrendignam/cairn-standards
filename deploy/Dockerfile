@@ -4,10 +4,12 @@
 FROM python:3.12-slim-trixie AS builder
 WORKDIR /work
 
-# Install the tooling first (layer caches until deps change).
-COPY pyproject.toml README.md ./
+# Hash-locked: a rebuild installs exactly the dependencies that were reviewed and tested, or
+# fails. The project itself is installed without resolving anything further.
+COPY pyproject.toml README.md requirements.lock ./
 COPY src ./src
-RUN pip install --no-cache-dir .
+RUN pip install --no-cache-dir --require-hashes -r requirements.lock \
+ && pip install --no-cache-dir --no-deps --no-build-isolation .
 
 # Then bring in the registry and produce site/ + build/nginx/cairn-routes.conf.
 COPY schemas ./schemas

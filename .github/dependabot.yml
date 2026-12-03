@@ -1,6 +1,9 @@
 # Everything the deployment runs is pinned: actions by commit SHA, images by version tag.
 # Pins only stay safe while someone moves them, so Dependabot proposes each new release as a
 # pull request, where CI runs against it before anyone merges.
+#
+# Python dependencies are not listed: requirements*.lock is compiled with hashes from
+# pyproject.toml by pip-compile, and CONTRIBUTING.md has the command that refreshes it.
 version: 2
 updates:
   - package-ecosystem: github-actions

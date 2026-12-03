@@ -31,8 +31,11 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
 
+      # The same hash-locked set the images install, so the tests run against what ships.
       - name: Install
-        run: pip install -e ".[dev]"
+        run: |
+          pip install --require-hashes -r requirements-dev.lock
+          pip install --no-deps --no-build-isolation -e .
 
       - name: Validate manifests
         run: cairn validate

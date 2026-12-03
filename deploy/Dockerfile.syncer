@@ -7,9 +7,12 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
-COPY pyproject.toml README.md ./
+# Hash-locked: a rebuild installs exactly the dependencies that were reviewed and tested, or
+# fails. The project itself is installed without resolving anything further.
+COPY pyproject.toml README.md requirements.lock ./
 COPY src ./src
-RUN pip install --no-cache-dir .
+RUN pip install --no-cache-dir --require-hashes -r requirements.lock \
+ && pip install --no-cache-dir --no-deps --no-build-isolation .
 
 # Baked copy of the registry, used when no repo is mounted or cloned.
 COPY schemas ./schemas

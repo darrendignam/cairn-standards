@@ -9,10 +9,13 @@ show for it.
 from __future__ import annotations
 
 import re
+import tomllib
 from pathlib import Path
 
 import pytest
 import yaml
+from packaging.requirements import Requirement
+from packaging.utils import canonicalize_name
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = sorted((REPO_ROOT / ".github" / "workflows").glob("*.yml"))
@@ -60,3 +63,70 @@ def test_no_service_floats_on_a_registry_tag(compose):
         assert not image.endswith(":latest") and ":" in image.rsplit("/", 1)[-1], (
             f"{compose.name}: {name} runs {image}, which changes underneath a restart"
         )
+
+
+# --- the Python dependency locks ---------------------------------------------------------------
+
+RUNTIME_LOCK = REPO_ROOT / "requirements.lock"
+DEV_LOCK = REPO_ROOT / "requirements-dev.lock"
+_LOCKED = re.compile(r"^([A-Za-z0-9][A-Za-z0-9._-]*)==(\S+) \\$", re.M)
+
+
+def _pins(lock: Path) -> dict[str, str]:
+    return {canonicalize_name(name): version for name, version in _LOCKED.findall(lock.read_text(encoding="utf-8"))}
+
+
+def _declared(*, extras: tuple[str, ...] = ()) -> list[Requirement]:
+    project = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    declared = project["project"]["dependencies"] + project["build-system"]["requires"]
+    for extra in extras:
+        declared += project["project"]["optional-dependencies"][extra]
+    return [Requirement(text) for text in declared]
+
+
+@pytest.mark.parametrize(("lock", "extras"), [(RUNTIME_LOCK, ()), (DEV_LOCK, ("dev",))], ids=["runtime", "dev"])
+def test_the_lock_satisfies_every_declared_dependency(lock, extras):
+    """A dependency added to pyproject.toml without relocking would fail the hashed install in
+    every image build; this says so on the pull request instead, and says which."""
+    pins = _pins(lock)
+    assert pins, f"no pins read from {lock.name}, so this test is reading it wrongly"
+    for requirement in _declared(extras=extras):
+        name = canonicalize_name(requirement.name)
+        print(f"{lock.name}: {requirement} -> {pins.get(name, 'MISSING')}")
+        assert name in pins, f"{lock.name} has no pin for {requirement.name}; regenerate it (CONTRIBUTING.md)"
+        assert requirement.specifier.contains(pins[name], prereleases=True), (
+            f"{lock.name} pins {requirement.name}=={pins[name]}, outside {requirement}"
+        )
+
+
+def test_the_tests_run_against_what_ships():
+    runtime, dev = _pins(RUNTIME_LOCK), _pins(DEV_LOCK)
+    drifted = {name: (version, dev.get(name)) for name, version in runtime.items() if dev.get(name) != version}
+    assert not drifted, f"requirements-dev.lock disagrees with requirements.lock (runtime, dev): {drifted}"
+
+
+def test_every_pin_carries_a_hash():
+    for lock in (RUNTIME_LOCK, DEV_LOCK):
+        entries = re.split(r"\n(?=[A-Za-z0-9])", lock.read_text(encoding="utf-8").split("\n", 1)[1])
+        for entry in entries:
+            if _LOCKED.match(entry):
+                assert "--hash=sha256:" in entry, f"{lock.name}: {entry.splitlines()[0]} has no hash"
+
+
+@pytest.mark.parametrize("dockerfile", ["Dockerfile", "Dockerfile.syncer"])
+def test_the_images_install_only_the_lock(dockerfile):
+    """`pip install .` resolves the project's dependencies afresh, which is the unpinned install
+    the lock replaced; the project itself has to go in with nothing resolved beside it."""
+    text = (REPO_ROOT / "deploy" / dockerfile).read_text(encoding="utf-8")
+    installs = re.findall(r"pip install [^\n\\]*", text)
+    print(f"{dockerfile}: {installs}")
+    assert any("--require-hashes -r requirements.lock" in line for line in installs), installs
+    for line in installs:
+        if "-r requirements.lock" not in line:
+            assert "--no-deps" in line, f"{dockerfile}: `{line}` resolves dependencies outside the lock"
+    python = re.search(r"^FROM python:(\d+\.\d+)", text, re.M)
+    header = re.search(r"pip-compile with Python (\d+\.\d+)", RUNTIME_LOCK.read_text(encoding="utf-8"))
+    assert python and header and python.group(1) == header.group(1), (
+        f"{dockerfile} runs Python {python and python.group(1)} but the lock was compiled for "
+        f"{header and header.group(1)}, so a version-conditional dependency could be missing"
+    )
