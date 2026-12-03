@@ -35,6 +35,7 @@ class Marker(StrEnum):
     FROZEN_VERSION_REPOINTED = "FROZEN VERSION REPOINTED"
     WRITE_ONCE_VIOLATION = "WRITE-ONCE VIOLATION"
     PUBLISHED_VERSION_UNFROZEN = "PUBLISHED VERSION UNFROZEN"
+    PUBLISHED_VERSION_REMOVED = "PUBLISHED VERSION REMOVED"
 
     # Not a failure: the one cycle on which a release is published and the write-once guards
     # are therefore off. Reported because the volume cannot prove that cycle was intended.

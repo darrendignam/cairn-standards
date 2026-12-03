@@ -107,6 +107,10 @@ worth fetching" and a `410` is the opposite. That is a deliberate "this existed 
 which `404` is not. Withdrawing does not delete history and does not un-publish anything; see
 [Lifecycle and freezing](lifecycle-and-freezing.md).
 
+Deleting the entry instead is refused on a pull request. If a deletion reaches the manifests
+anyway, `cairn build` still answers `410` for everything of it left on disk, a whole standard
+included, and reports `PUBLISHED VERSION REMOVED` if any of it had been published.
+
 ## Caching
 
 nginx assigns cache headers mostly by URL shape. A concrete file under a version or a revision

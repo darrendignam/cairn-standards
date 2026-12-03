@@ -84,6 +84,14 @@ sync would overwrite them in place. Restore the lifecycle, or set `served: false
 pull-request gate refuses the same edit, so seeing this from the syncer means the change arrived
 by a route that skipped it.
 
+**`PUBLISHED VERSION REMOVED`** - printed by `cairn build`, which exits with the attention code.
+A publication, or a whole standard, is on this volume with a published `provenance.json`, but no
+manifest mentions it any more. Its URLs now answer 410 rather than serving the old files, and a
+standard's namespace document and redirects are gone with it. The pull-request gate refuses this
+edit, so it arrived by a route that skipped the gate. Restore the entries; to withdraw them, keep
+them in the manifest with `served: false`. A removed *draft* answers 410 too, without the marker,
+because nothing was promised about it.
+
 **`UPSTREAM UNREACHABLE`** - only from `cairn sync --dry-run`, which is what CI runs to check
 that every declared source still answers. The manifest points somewhere that did not respond: a
 repo made private, a renamed branch, a deleted tag, or an outage. Nothing has been written, and

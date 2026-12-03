@@ -86,13 +86,18 @@ def _standard() -> Standard:
     )
 
 
+def _record(lifecycle: Lifecycle, name: str) -> str:
+    """A provenance record of the shape the sync writes, which the routes now read."""
+    return json.dumps({"standard": "demo", "lifecycle": str(lifecycle), "artifacts": [{"name": name, "sha256": "0"}]})
+
+
 def _write_site(root: Path) -> None:
     """The file layout `cairn build` produces, reduced to what the routes touch."""
     release = root / "demo" / "v1.0.0"
     release.mkdir(parents=True)
     (release / "index.html").write_text("<html><body>release</body></html>", encoding="utf-8")
     (release / "demo.xsd").write_text('<?xml version="1.0"?><schema/>', encoding="utf-8")
-    (release / "provenance.json").write_text(json.dumps({"standard": "demo"}), encoding="utf-8")
+    (release / "provenance.json").write_text(_record(Lifecycle.PUBLISHED, "demo.xsd"), encoding="utf-8")
     (release / "SHA256SUMS").write_text("0  demo.xsd\n", encoding="utf-8")
 
     draft = root / "demo" / "v1.1.0"
@@ -105,7 +110,8 @@ def _write_site(root: Path) -> None:
         rules.mkdir(parents=True)
         (rules / "index.html").write_text("<html><body>rules</body></html>", encoding="utf-8")
         (rules / "demo.sch").write_text('<?xml version="1.0"?><schema/>', encoding="utf-8")
-        (rules / "provenance.json").write_text(json.dumps({"standard": "demo"}), encoding="utf-8")
+        lifecycle = Lifecycle.DRAFT if revision == "2026-11" else Lifecycle.PUBLISHED
+        (rules / "provenance.json").write_text(_record(lifecycle, "demo.sch"), encoding="utf-8")
         (rules / "SHA256SUMS").write_text("0  demo.sch\n", encoding="utf-8")
 
     ns = root / "demo" / "_ns"
@@ -127,6 +133,17 @@ def _write_site(root: Path) -> None:
     (release / f"{TEMP_PREFIX}leftover").write_text("partial", encoding="utf-8")
     (root / SITE_LOCK_NAME).write_text("", encoding="utf-8")
 
+    # Published here once and since deleted from the manifest, by a route that skipped the
+    # pull-request gate: a release, a rules revision, and a whole standard.
+    for unit, name in (("demo/v0.9.0", "demo.xsd"), ("demo/v1/schematron/2026-03", "demo.sch"),
+                       ("retired/v1.0.0", "retired.xsd")):
+        removed = root / unit
+        removed.mkdir(parents=True)
+        (removed / name).write_text('<?xml version="1.0"?><schema/>', encoding="utf-8")
+        (removed / "index.html").write_text("<html><body>removed</body></html>", encoding="utf-8")
+        (removed / "provenance.json").write_text(_record(Lifecycle.PUBLISHED, name), encoding="utf-8")
+    (root / "retired" / "index.html").write_text("<html><body>retired</body></html>", encoding="utf-8")
+
     probes = root / "types"
     probes.mkdir()
     for ext in _EXT_MEDIA_TYPES:
@@ -140,7 +157,8 @@ def base_url(tmp_path_factory) -> str:
     site.mkdir()
     conf.mkdir()
     _write_site(site)
-    (conf / "cairn-routes.conf").write_text(render_routes([_standard()]), encoding="utf-8")
+    # With the document root, as `cairn build` generates them: some answers depend on the disk.
+    (conf / "cairn-routes.conf").write_text(render_routes([_standard()], site), encoding="utf-8")
 
     port = _free_port()
     subprocess.run(["docker", "rm", "-f", CONTAINER_NAME], capture_output=True)
@@ -239,6 +257,28 @@ def test_urls_that_do_not_negotiate_do_not_vary_on_accept(client):
     for path in ("/demo/v1.0.0/demo.xsd", "/demo/v1.0.0", "/demo"):
         resp = client.get(path, headers={"Accept": "application/xml"})
         assert "accept" not in _vary(resp), (path, resp.headers.get_list("vary"))
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/demo/v0.9.0", "/demo/v0.9.0/demo.xsd",
+        "/demo/v1/schematron/2026-03", "/demo/v1/schematron/2026-03/demo.sch",
+        "/retired", "/retired/v1.0.0/retired.xsd",
+    ],
+)
+def test_what_the_manifests_no_longer_describe_is_gone(client, path):
+    """The routes were generated from the manifests alone and `location /` serves whatever is on
+    disk, so a deleted entry's files kept answering 200 with a year-long immutable cache. The
+    rules revision is the case only ordering gets right: the live standard's subtree rule
+    matches it too."""
+    resp = client.get(path)
+    assert resp.status_code == 410, f"{path} answered {resp.status_code}"
+
+
+def test_what_the_manifests_still_describe_is_untouched(client):
+    for path in ("/demo/v1.0.0/demo.xsd", "/demo/v1/schematron/2026-07/demo.sch", "/demo"):
+        assert client.get(path).status_code == 200, path
 
 
 def test_a_schema_carries_no_charset_of_ours(client):

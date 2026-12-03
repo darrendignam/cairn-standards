@@ -35,7 +35,7 @@ from cairn.cli import (
     EXIT_STANDARD_FAILED,
     main,
 )
-from cairn.config import SITE_DIRNAME, find_root, site_dir
+from cairn.config import SITE_DIRNAME, find_root, nginx_routes_path, site_dir
 from cairn.manifest import Lifecycle
 from cairn.util import PUBLISHED_MODE, SITE_LOCK_NAME, exclusive_site_lock, sha256_hex
 
@@ -598,3 +598,68 @@ def test_a_dry_run_takes_no_lock(tmp_path):
     with mock.patch.object(cli_module, "exclusive_site_lock", side_effect=AssertionError("locked")), \
             mock.patch.object(sync_module, "http_client", lambda: FakeClient(UPSTREAM)):
         assert main(["sync", "--root", str(root), "--dry-run"]) == EXIT_OK
+
+
+# --- what the manifests stopped describing -------------------------------------------------
+
+def _build(root: Path) -> tuple[int, str]:
+    err = io.StringIO()
+    with contextlib.redirect_stderr(err):
+        rc = main(["build", "--root", str(root)])
+    return rc, err.getvalue()
+
+
+def _manifest_now(root: Path, body: str) -> None:
+    (root / "standards" / "demo" / "standard.yaml").write_text(body, encoding="utf-8")
+
+
+def _routes(root: Path) -> str:
+    return nginx_routes_path(root).read_text(encoding="utf-8")
+
+
+def test_a_published_release_deleted_from_the_manifest_is_reported_and_gone(tmp_path):
+    """The pull-request gate refuses this edit, so seeing it means the manifest reached main
+    another way. The files used to keep answering 200 with a year-long immutable cache."""
+    root = _workspace(tmp_path, "ws")
+    _publish(root)
+    _manifest_now(root, MANIFEST.replace("1.0.0", "1.1.0"))
+    assert _sync(root) == EXIT_OK
+
+    rc, err = _build(root)
+    print(err)
+
+    assert rc == EXIT_ATTENTION
+    assert "PUBLISHED VERSION REMOVED" in err and "/demo/v1.0.0" in err
+    assert 'location ~ "^/demo/v1\\.0\\.0(/.*)?$" { return 410; }' in _routes(root)
+
+
+def test_a_deleted_draft_is_gone_without_a_marker(tmp_path):
+    """Nothing was promised about a draft, so removing one is not an incident. Its files still
+    must not be served as if it were current."""
+    root = _workspace(tmp_path, "ws", lifecycle="draft", manifest=MANIFEST.replace(
+        "lifecycle: published\n    ref: v1.0.0", "lifecycle: draft"))
+    assert _sync(root) == EXIT_OK
+    _manifest_now(root, MANIFEST.replace("lifecycle: published\n    ref: v1.0.0", "lifecycle: draft")
+                  .replace("1.0.0", "1.2.0"))
+    assert _sync(root) == EXIT_OK
+
+    rc, err = _build(root)
+
+    assert rc == EXIT_OK, err
+    assert "PUBLISHED VERSION REMOVED" not in err
+    assert '"^/demo/v1\\.0\\.0(/.*)?$" { return 410; }' in _routes(root)
+
+
+def test_a_folder_cairn_did_not_create_is_left_alone(tmp_path):
+    from cairn.document_root import removed_from_manifest
+    from cairn.manifest import load_all
+
+    root = _workspace(tmp_path, "ws")
+    _publish(root)
+    site = site_dir(root)
+    (site / "notes").mkdir()
+    (site / "notes" / "readme.txt").write_text("hand-placed", encoding="utf-8")
+    (site / "demo" / "v1.0.0-rc1").mkdir()
+    (site / "demo" / 'v9"; return 200; #').mkdir()
+
+    assert removed_from_manifest(load_all(root), site) == []
