@@ -178,6 +178,13 @@ routes baked into its image instead, so the site stays up on routes as old as th
 `nginx -t` in the web container to see why, fix the manifest that produced it, and the next
 sync cycle's routes are picked up within a minute.
 
+**`VOLUME NOT WRITABLE`** - printed by the syncer loop, not by `cairn`, at the start of a cycle
+it then skips. The syncer runs as uid 10001, and the named directory belongs to someone else:
+volumes written by a syncer from before 0.3.0, which ran as root, or a host directory
+bind-mounted in place of a volume. Nothing was written. Hand the volumes over once, as described
+in [Running the service](running-the-service.md#the-syncer-runs-unprivileged); the next cycle
+picks it up without a restart.
+
 **`BUILD FAILED`** - printed by the syncer loop, not by `cairn`. The replication succeeded but
 the render did not, so the site is serving its previous state: correct, just not current.
 

@@ -327,3 +327,24 @@ def test_the_count_survives_a_restart(tmp_path):
     log = _run_cycles(second, pulls=[1])
 
     assert _stale_lines(log), log
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can write to any directory, so nothing is refused")
+@pytest.mark.parametrize("volume", ["site", "conf"])
+def test_a_volume_the_loop_cannot_write_is_named_with_the_fix(tmp_path, volume):
+    """The syncer stopped running as root, so volumes a root syncer wrote are not its own until
+    they are handed over. Without this every step failed with a PermissionError traceback that
+    said nothing about ownership, once a cycle, indefinitely."""
+    locked = tmp_path / volume
+    locked.mkdir()
+    locked.chmod(0o555)
+    try:
+        log = _run_cycles(tmp_path)
+    finally:
+        locked.chmod(0o755)
+    print(log)
+
+    refused = [line for line in log.splitlines() if "VOLUME NOT WRITABLE" in line]
+    assert refused and str(locked) in refused[0], log
+    assert f"runs as uid {os.geteuid()}" in refused[0]
+    assert "cycle complete" not in log, "the cycle carried on into a sync that could only fail"

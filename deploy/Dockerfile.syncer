@@ -6,6 +6,18 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends git ca-certificates \
  && rm -rf /var/lib/apt/lists/*
 
+# The loop runs unprivileged. It fetches and parses whatever upstream serves, and as root a bug
+# in that path held both shared volumes and the whole container. The uid is fixed because the
+# web image seeds the same volumes and has to hand them over already owned by it (see
+# deploy/Dockerfile). The volume mount points belong to it here too, so a fresh volume first
+# mounted by this container comes up writable: Docker gives a new volume the ownership of the
+# image directory it is mounted over. /repo is git-pull mode's clone target.
+RUN groupadd --system --gid 10001 cairn \
+ && useradd --system --uid 10001 --gid cairn --create-home --home-dir /home/cairn \
+      --shell /usr/sbin/nologin cairn \
+ && mkdir -p /data/site /data/conf /repo \
+ && chown cairn:cairn /data/site /data/conf /repo
+
 WORKDIR /app
 # Hash-locked: a rebuild installs exactly the dependencies that were reviewed and tested, or
 # fails. The project itself is installed without resolving anything further.
@@ -31,4 +43,5 @@ ENV REPO_DIR=/app \
     CAIRN_SITE_DIR=/data/site \
     CAIRN_ROUTES_FILE=/data/conf/cairn-routes.conf
 
+USER cairn
 ENTRYPOINT ["/usr/local/bin/sync-loop.sh"]

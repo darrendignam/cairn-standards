@@ -86,6 +86,40 @@ file there, which nginx never serves). A manual run started while the loop is mi
 `Waiting for another cairn run to finish` and carries on when the loop's step ends; the loop
 waits for a manual run the same way. `cairn sync --dry-run` writes nothing and takes no lock.
 
+## The syncer runs unprivileged
+
+The syncer container runs as `cairn`, uid and gid 10001, never as root. It is the part that
+fetches and parses whatever upstream serves, so that is where a bug should find the least.
+
+Fresh volumes need nothing: both images own their mount points as 10001, and Docker gives a new
+volume the ownership of the directory it is first mounted over, whichever container that is.
+The web image's seed snapshot is owned the same way.
+
+Two cases need one command, run once:
+
+- **Volumes written before 0.3.0**, when the syncer ran as root. From `deploy/`, before or
+  after starting the new syncer (it logs `VOLUME NOT WRITABLE` and skips cycles until then):
+
+  ```bash
+  docker compose run --rm --no-deps --user 0 --entrypoint chown syncer -R 10001:10001 /data/site /data/conf
+  ```
+
+  Add the `repo_data` mount point (`/repo`) to the list in git-pull mode.
+- **A host directory bind-mounted in place of a volume**: `chown -R 10001:10001` it on the host.
+
+A bind-mounted manifests checkout only has to be readable by uid 10001; it is never written.
+
+`docker compose exec syncer cairn ...` runs as the same user, so a manual run cannot leave
+files the loop is unable to replace.
+
+## Docker version
+
+Docker Engine 20.10.10 or later. The images are Debian 13 and Alpine based, and earlier engines'
+default seccomp profile refuses system calls their C libraries use (`clone3`, `faccessat2`): the
+syncer cannot start threads, and image builds on that host fail in `apt-get`. On an older engine,
+build the images elsewhere and give only the syncer `security_opt: [seccomp:unconfined]` in a
+`docker-compose.override.yml`, until the engine can be upgraded.
+
 ## A `GITHUB_TOKEN` is optional but recommended
 
 Public `raw.githubusercontent.com` fetches need no authentication, but the GitHub API calls do
