@@ -1,6 +1,6 @@
 """Cairn - durable, resolvable hosting for preservation standards."""
 
-__version__ = "0.2.1"
+__version__ = "0.3.0"
 
 # The canonical public base URL. Used to build absolute URLs in the catalog,
 # sitemap, and RDDL namespace documents.
