@@ -30,7 +30,9 @@ PUBLISHED_MODE = 0o644
 
 USER_AGENT = f"cairn/{__version__} (+https://standards.openpreservation.org)"
 
-# MIME types for the artifact kinds we serve. Kept in sync with deploy/nginx.conf.
+# What Cairn records as each file's media type, in provenance, the catalog and on pages.
+# nginx serves by extension from deploy/mime.types, and tests/test_nginx_contract.py
+# checks every entry here against the real nginx, so recorded and served cannot differ.
 _EXT_MEDIA_TYPES = {
     ".xsd": "application/xml",
     ".rng": "application/xml",
@@ -419,9 +421,7 @@ def ensure_published_mode(path: Path) -> ModeRepair:
     return ModeRepair.REPAIRED
 
 
-def media_type_for(name: str, override: str | None = None) -> str:
-    if override:
-        return override
+def media_type_for(name: str) -> str:
     dot = name.rfind(".")
     ext = name[dot:].lower() if dot != -1 else ""
     return _EXT_MEDIA_TYPES.get(ext, "application/octet-stream")

@@ -32,7 +32,6 @@ def test_util_helpers():
     assert semver_key("1.10.2") == (1, 10, 2)
     assert media_type_for("eaf.xsd") == "application/xml"
     assert media_type_for("thing.pdf") == "application/pdf"
-    assert media_type_for("x", override="text/foo") == "text/foo"
 
 
 def _write_manifest(tmp_path: Path, body: str) -> Path:
@@ -400,5 +399,14 @@ def test_a_newline_in_version_and_latest_together_is_refused(tmp_path):
         "latest: 1.0.0", 'latest: "1.0.0\\n"'
     )
     with pytest.raises(ManifestError, match="is not a version of the form X.Y.Z") as caught:
+        load_all(_workspace(tmp_path, "ws", broken))
+    print(caught.value)
+
+
+def test_a_media_type_override_is_refused(tmp_path):
+    """It changed what Cairn recorded but never what nginx served, so provenance could state a
+    Content-Type the URL does not answer with. The type now follows the extension, everywhere."""
+    broken = VALID.replace("path: demo.xsd }", "path: demo.xsd, media_type: text/plain }")
+    with pytest.raises(ManifestError, match="media_type") as caught:
         load_all(_workspace(tmp_path, "ws", broken))
     print(caught.value)

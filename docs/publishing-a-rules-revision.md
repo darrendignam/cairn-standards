@@ -125,6 +125,11 @@ added to track a branch would capture the pointer with nobody deciding that it s
 line has frozen its first revision there are no current rules to cite, `latest` answers 404,
 and the drafts stay reachable at their own dated URLs.
 
+**A merged revision takes `latest` once its bytes are on disk.** Publishing in the manifest is
+not enough: the pointer, the namespace document and `catalog.json` all wait until the sync has
+frozen the revision and written its `provenance.json`. Until then, including while its first sync
+keeps failing, `latest` stays on the previous revision rather than redirecting to a 404.
+
 ## Checklist
 
 - [ ] the `.sch` declares the namespace of the major line you are putting it under

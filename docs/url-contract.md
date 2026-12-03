@@ -71,7 +71,9 @@ Two consequences follow, and both are firm:
   release folders.
 - **The negotiation is nginx's, not the application's.** It is an `Accept`-header map.
   `text/html` is tested first because browsers send both `text/html` and `application/xml` in
-  one header, and a person should get the page.
+  one header, and a person should get the page. Both answers carry `Vary: Accept`, so a cache in
+  front (Cloudflare, a reverse proxy) keeps them apart rather than serving the first one it saw
+  to everyone. No other URL varies on `Accept`.
 
 A major line may declare an explicit `namespace:` in the manifest when the standard's real,
 externally-fixed namespace URI differs from the default. That changes what is **displayed and
@@ -104,6 +106,10 @@ from the namespace document's machine-readable entries, because both of those sa
 worth fetching" and a `410` is the opposite. That is a deliberate "this existed and has been withdrawn" signal,
 which `404` is not. Withdrawing does not delete history and does not un-publish anything; see
 [Lifecycle and freezing](lifecycle-and-freezing.md).
+
+Deleting the entry instead is refused on a pull request. If a deletion reaches the manifests
+anyway, `cairn build` still answers `410` for everything of it left on disk, a whole standard
+included, and reports `PUBLISHED VERSION REMOVED` if any of it had been published.
 
 ## Caching
 

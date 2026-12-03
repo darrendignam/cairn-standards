@@ -32,6 +32,7 @@ RUN rm -f /etc/nginx/conf.d/default.conf \
  && rm -rf /usr/share/nginx/html/* \
  && mkdir -p /etc/nginx/cairn
 COPY deploy/nginx.conf /etc/nginx/nginx.conf
+COPY deploy/mime.types /etc/nginx/mime.types
 COPY deploy/web-entrypoint.sh /usr/local/bin/web-entrypoint.sh
 RUN chmod +x /usr/local/bin/web-entrypoint.sh
 

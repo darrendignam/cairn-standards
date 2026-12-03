@@ -84,6 +84,14 @@ sync would overwrite them in place. Restore the lifecycle, or set `served: false
 pull-request gate refuses the same edit, so seeing this from the syncer means the change arrived
 by a route that skipped it.
 
+**`PUBLISHED VERSION REMOVED`** - printed by `cairn build`, which exits with the attention code.
+A publication, or a whole standard, is on this volume with a published `provenance.json`, but no
+manifest mentions it any more. Its URLs now answer 410 rather than serving the old files, and a
+standard's namespace document and redirects are gone with it. The pull-request gate refuses this
+edit, so it arrived by a route that skipped the gate. Restore the entries; to withdraw them, keep
+them in the manifest with `served: false`. A removed *draft* answers 410 too, without the marker,
+because nothing was promised about it.
+
 **`UPSTREAM UNREACHABLE`** - only from `cairn sync --dry-run`, which is what CI runs to check
 that every declared source still answers. The manifest points somewhere that did not respond: a
 repo made private, a renamed branch, a deleted tag, or an outage. Nothing has been written, and
@@ -162,6 +170,13 @@ Usually a volume written by a different uid.
 publication's notes) could not be read, so those pages fell back to their one-line summary. The
 site is live and every URL resolves; the pages are just missing their descriptions. Fix the
 file's encoding or its permissions.
+
+**`ROUTES REJECTED`** - printed by the web container, not by `cairn`. nginx refused the
+generated routes file (`cairn-routes.conf`). While running, the container keeps serving its
+previous config; at start-up it copies the file to `cairn-routes.conf.rejected` and serves the
+routes baked into its image instead, so the site stays up on routes as old as the image. Run
+`nginx -t` in the web container to see why, fix the manifest that produced it, and the next
+sync cycle's routes are picked up within a minute.
 
 **`BUILD FAILED`** - printed by the syncer loop, not by `cairn`. The replication succeeded but
 the render did not, so the site is serving its previous state: correct, just not current.

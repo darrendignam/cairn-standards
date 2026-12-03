@@ -5,7 +5,6 @@ from __future__ import annotations
 import html
 import json
 from datetime import datetime, timezone
-from functools import lru_cache
 from importlib import resources
 from pathlib import Path
 
@@ -14,9 +13,10 @@ from jinja2 import Environment, PackageLoader, select_autoescape
 
 from . import BASE_URL, __version__
 from .config import ASSETS_DIRNAME, LATEST_SEGMENT, PROVENANCE_NAME, RELEASE_PAGE_NAME, RULES_SEGMENT, site_dir
+from .document_root import load_record, published_on_disk
 from .manifest import ManifestError, Publication, Standard
 from .nginx import write_routes
-from .util import DecodeError, atomic_write, is_provenance_record_set, reap_temp_tree, read_text
+from .util import DecodeError, atomic_write, reap_temp_tree, read_text
 
 ROLE_LABELS = {
     "schema": "W3C XML Schema (XSD)",
@@ -99,40 +99,6 @@ def _humansize(n: int | None) -> str:
     return f"{n} B"
 
 
-@lru_cache(maxsize=None)
-def _load_provenance(vdir: Path) -> dict | None:
-    """Read a release's provenance for display, or None if it cannot be used.
-
-    The render must survive anything the sync refuses. A damaged record on one release used
-    to raise out of `cairn build`, which returns non-zero, which stops the whole cycle - so
-    one rotted file froze every healthy standard's pages, routes and 410s at their last
-    state. The sync reports the damage and refuses that release; the site keeps rendering
-    with whatever it can show, which is the checksums missing from one release's page.
-
-    Keyed on the release directory rather than on the workspace root, because that is the path
-    it actually opens: the root is resolved through `site_dir`, which CAIRN_SITE_DIR overrides,
-    so two builds under one root but different document roots shared a cache entry.
-
-    Memoised for the duration of one build. Three call sites want the same record - the release
-    page context, the namespace document of a major line's latest release, and the catalog - so
-    every build was opening, decoding and JSON-parsing each file three times. The cache is
-    cleared at the start of each render, because a build runs after a sync that has just
-    rewritten these files and a process-lifetime cache would serve the previous cycle's.
-
-    The shape check is shared with the sync rather than restated. The two had already drifted
-    once - the sync rejected valid JSON of the wrong shape a release before this side learned
-    to - and the whole point of a shape contract is that both ends hold the same one.
-    """
-    path = vdir / PROVENANCE_NAME
-    if not path.exists():
-        return None
-    try:
-        data = json.loads(read_text(path))
-    except (json.JSONDecodeError, DecodeError, OSError):
-        return None
-    return data if is_provenance_record_set(data) else None
-
-
 _RAW_PREFIX = "https://raw.githubusercontent.com/"
 
 
@@ -151,7 +117,7 @@ def _github_link(source: dict | None) -> str | None:
 
 
 def _artifact_views(std: Standard, rel: Publication, root: Path) -> list[dict]:
-    prov = _load_provenance(site_dir(root) / std.id / rel.slug)
+    prov = load_record(site_dir(root) / std.id / rel.slug)
     prov_arts = {a["name"]: a for a in prov.get("artifacts", [])} if prov else {}
     views = []
     for art in rel.artifacts:
@@ -254,7 +220,7 @@ def render_site(standards: list[Standard], root: Path, log=print) -> int:
 
     # The memo below is per build, not per process: the sync immediately before this one has
     # just rewritten the records this reads.
-    _load_provenance.cache_clear()
+    load_record.cache_clear()
 
     env = _env()
     site = site_dir(root)
@@ -277,6 +243,9 @@ def render_site(standards: list[Standard], root: Path, log=print) -> int:
     log(f"  [page] /")
 
     for std in standards:
+        def on_disk(rules: Publication, std: Standard = std) -> bool:
+            return published_on_disk(site, std, rules)
+
         # Precompute per-release artifact views (merges manifest + provenance checksums).
         release_ctx = [_publication_ctx(std, rel, root, log, degraded) for rel in std.sorted_releases()]
         # Rules revisions per major line, so a template can show the two tracks side by side
@@ -315,7 +284,7 @@ def render_site(standards: list[Standard], root: Path, log=print) -> int:
                     latest=latest,
                     artifacts=_artifact_views(std, latest, root),
                     rules_ctx=rules_ctx.get(ml.major, []),
-                    current_rules=std.latest_rules(ml.major),
+                    current_rules=std.latest_rules(ml.major, available=on_disk),
                     rules_segment=RULES_SEGMENT,
                     latest_segment=LATEST_SEGMENT,
                 ),
@@ -336,7 +305,7 @@ def render_site(standards: list[Standard], root: Path, log=print) -> int:
         for major, revisions in rules_ctx.items():
             # Once per major line, not once per revision: it sorts and filters the whole line,
             # and it is the same answer for every revision in it.
-            current = std.latest_rules(major)
+            current = std.latest_rules(major, available=on_disk)
             for ctx in revisions:
                 rules = ctx["publication"]
                 _write(
@@ -374,14 +343,14 @@ def render_site(standards: list[Standard], root: Path, log=print) -> int:
     return len(degraded)
 
 
-def _rules_pointer(std: Standard, major: int) -> dict:
+def _rules_pointer(std: Standard, major: int, site: Path) -> dict:
     """The major line's moving rules pointer, or nothing at all if it has no rules.
 
     Absent rather than null when there are none, so a client cannot read "there is a current
     rules URL and it is null" - the key's presence is the answer to "does this line publish
     rules?". The URL it names is a redirect, never a stored document.
     """
-    current = std.latest_rules(major)
+    current = std.latest_rules(major, available=lambda rules: published_on_disk(site, std, rules))
     if current is None:
         return {}
     return {
@@ -392,7 +361,7 @@ def _rules_pointer(std: Standard, major: int) -> dict:
 
 def _render_catalog(standards: list[Standard], root: Path) -> str:
     def artifact_json(std, rel):
-        prov = _load_provenance(site_dir(root) / std.id / rel.slug)
+        prov = load_record(site_dir(root) / std.id / rel.slug)
         prov_arts = {a["name"]: a for a in prov.get("artifacts", [])} if prov else {}
         out = []
         for art in rel.artifacts:
@@ -453,7 +422,7 @@ def _render_catalog(standards: list[Standard], root: Path) -> str:
                         "namespace": std.namespace_for(ml.major),
                         "latest": ml.latest,
                         "latest_url": f"{BASE_URL}/{std.id}/v{ml.latest}",
-                        **_rules_pointer(std, ml.major),
+                        **_rules_pointer(std, ml.major, site_dir(root)),
                     }
                     for ml in std.sorted_major_lines()
                 ],

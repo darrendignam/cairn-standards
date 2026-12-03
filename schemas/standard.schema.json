@@ -195,7 +195,6 @@
         "asset": { "type": "string", "description": "For from=release-asset: asset filename or glob within the GitHub Release." },
         "release_tag": { "type": "string", "description": "For from=release-asset: the GitHub Release tag (defaults to the release ref)." },
         "url": { "$ref": "#/$defs/web_url", "description": "For from=url: absolute download URL." },
-        "media_type": { "type": "string", "description": "Override the served Content-Type (else inferred from extension)." },
         "title": { "type": "string", "description": "Human label for the landing page / RDDL." }
       }
     }

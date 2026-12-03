@@ -51,8 +51,10 @@ as soon as the syncer writes them. nginx needs no reload for content.
 **Routes, within about a minute.** A brand-new standard, a new major line, a new rules revision
 or a new `410` are *routing* changes, and nginx picks those up on reload. The web container
 watches the generated routes file and reloads shortly after the syncer writes it. A routes file
-that fails `nginx -t` is not loaded: the previous config keeps serving, the failure is logged,
-and it is retried on the next poll once corrected.
+that fails `nginx -t` is not loaded: the previous config keeps serving, `ROUTES REJECTED` is
+logged, and it is retried on the next poll once corrected. If the web container *starts* with
+such a file (a restart, or a redeploy), it keeps a copy as `cairn-routes.conf.rejected` and
+starts on the routes baked into its image instead of refusing to start.
 
 **Frozen bytes, every 24 hours.** Every `VERIFY_INTERVAL`, and on the first cycle after any
 restart, the cycle runs `cairn sync --verify` instead of a plain sync. This re-fetches frozen

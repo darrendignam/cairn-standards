@@ -6,6 +6,7 @@ import json
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
+from collections.abc import Callable
 from typing import Any
 
 import yaml
@@ -61,11 +62,10 @@ class Artifact:
     asset: str | None = None
     release_tag: str | None = None
     url: str | None = None
-    media_type: str | None = None
     title: str | None = None
 
     def content_type(self) -> str:
-        return media_type_for(self.name, self.media_type)
+        return media_type_for(self.name)
 
 
 @dataclass(kw_only=True)
@@ -343,7 +343,7 @@ class Standard:
             (r for r in self.rules if r.applies_to == major), key=lambda r: r.revision, reverse=True
         )
 
-    def latest_rules(self, major: int) -> RuleSet | None:
+    def latest_rules(self, major: int, available: Callable[[RuleSet], bool] | None = None) -> RuleSet | None:
         """What ``/<id>/v<major>/schematron/latest/`` resolves to, or None if nothing does.
 
         The newest revision that is both published and served, and deliberately not merely the
@@ -360,9 +360,18 @@ class Standard:
 
         None is a legitimate answer. Until a line has frozen its first revision there are no
         current rules to cite, and the drafts remain reachable at their own dated URLs.
+
+        *available*, when given, also has to accept the revision. The render and the routes pass
+        one that asks the document root whether the bytes are there: a newly merged revision
+        whose first sync failed is published in the manifest but has nothing on disk, and taking
+        the pointer anyway redirected every `latest` citation to a 404 until a sync succeeded.
         """
         return next(
-            (r for r in self.sorted_rules(major) if r.ever_published and r.is_served), None
+            (
+                r for r in self.sorted_rules(major)
+                if r.ever_published and r.is_served and (available is None or available(r))
+            ),
+            None,
         )
 
     def publications(self) -> list[Publication]:
@@ -477,7 +486,6 @@ def _artifacts(block: dict[str, Any]) -> list[Artifact]:
             asset=a.get("asset"),
             release_tag=a.get("release_tag"),
             url=a.get("url"),
-            media_type=a.get("media_type"),
             title=a.get("title"),
         )
         for a in block["artifacts"]

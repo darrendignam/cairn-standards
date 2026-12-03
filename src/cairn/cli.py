@@ -9,6 +9,7 @@ from pathlib import Path
 
 from . import __version__
 from .config import STANDARDS_DIRNAME, find_root, site_dir
+from .document_root import removed_from_manifest
 from .manifest import ManifestError, compare_to_baseline, load_all
 from .markers import Marker
 from .render import render_site
@@ -278,8 +279,16 @@ def cmd_build(args, standards=None) -> int:
             f"  prose beside the manifest could not be read. The pages are live but incomplete.",
             file=sys.stderr,
         )
-        return EXIT_ATTENTION
-    return EXIT_OK
+    removed = [r.path for r in removed_from_manifest(standards, site_dir(root)) if r.published]
+    if removed:
+        print(
+            f"\n{Marker.PUBLISHED_VERSION_REMOVED}: published on this volume, but in no manifest any more:\n"
+            + "".join(f"  {path}\n" for path in removed)
+            + "  They now answer 410. The pull-request gate refuses this edit, so it reached the\n"
+            "  manifests some other way. Restore the entries, with `served: false` to withdraw them.",
+            file=sys.stderr,
+        )
+    return EXIT_ATTENTION if degraded or removed else EXIT_OK
 
 
 def cmd_all(args) -> int:
