@@ -45,6 +45,7 @@ services:
       # Uncomment to override; leaving them unset keeps one source of truth.
       # SYNC_INTERVAL: "21600"
       # VERIFY_INTERVAL: "86400"
+      # PULL_FAILURE_ALERT: "3"   # failed git pulls in a row before REPOSITORY STALE
       # --- Manifest source (pick one; default uses the image-baked registry) ---
       # git-pull mode: clone + pull the repo so NEW standards are picked up automatically.
       #   REPO_URL: "https://github.com/OPF-ORG/cairn-standards.git"

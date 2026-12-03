@@ -23,6 +23,10 @@ set -eu
 REPO_DIR="${REPO_DIR:-/repo}"
 SYNC_INTERVAL="${SYNC_INTERVAL:-21600}"          # 6 hours
 VERIFY_INTERVAL="${VERIFY_INTERVAL:-86400}"      # 24 hours
+# Consecutive failed `git pull`s before REPOSITORY STALE is logged. One failure is usually a
+# network blip and the existing checkout is still correct; several in a row mean merged
+# manifest changes have stopped reaching the site.
+PULL_FAILURE_ALERT="${PULL_FAILURE_ALERT:-3}"
 # Every directory this service creates lands in the document root or beside the routes file,
 # and nginx runs unprivileged: a directory it cannot traverse makes every URL beneath it a 403.
 # Setting the umask once here is the whole of that guarantee. cairn chmods the *files* it
@@ -40,27 +44,42 @@ export CAIRN_ROUTES_FILE="${CAIRN_ROUTES_FILE:-/data/conf/cairn-routes.conf}"
 # frozen artifact of every standard. It lives beside the routes file because that volume is
 # persistent and, unlike the document root, is not served to the public.
 VERIFY_STAMP="${VERIFY_STAMP:-$(dirname "$CAIRN_ROUTES_FILE")/.cairn-last-verify}"
+# Kept in a file for the same reason, and because a shell variable assigned inside run_once
+# is lost the moment run_once runs in a subshell.
+PULL_FAILURES_FILE="${PULL_FAILURES_FILE:-$(dirname "$CAIRN_ROUTES_FILE")/.cairn-pull-failures}"
 
 log() { echo "[sync-loop] $(date -u +%FT%TZ) $*"; }
 
-read_stamp() {
-  [ -r "$VERIFY_STAMP" ] || { echo 0; return; }
-  stamp="$(cat "$VERIFY_STAMP" 2>/dev/null || echo 0)"
-  case "$stamp" in
+read_number() {
+  [ -r "$1" ] || { echo 0; return; }
+  number="$(cat "$1" 2>/dev/null || echo 0)"
+  case "$number" in
     ''|*[!0-9]*) echo 0 ;;
-    *)           echo "$stamp" ;;
+    *)           echo "$number" ;;
   esac
 }
 
-write_stamp() {
-  mkdir -p "$(dirname "$VERIFY_STAMP")"
-  echo "$1" > "$VERIFY_STAMP"
+write_number() {
+  mkdir -p "$(dirname "$1")"
+  echo "$2" > "$1"
 }
+
+read_stamp() { read_number "$VERIFY_STAMP"; }
+write_stamp() { write_number "$VERIFY_STAMP" "$1"; }
 
 acquire_repo() {
   if [ -d "$REPO_DIR/.git" ]; then
     log "git pull in $REPO_DIR"
-    git -C "$REPO_DIR" pull --ff-only || log "git pull failed; using existing checkout"
+    if git -C "$REPO_DIR" pull --ff-only; then
+      write_number "$PULL_FAILURES_FILE" 0
+    else
+      pull_failures=$(( $(read_number "$PULL_FAILURES_FILE") + 1 ))
+      write_number "$PULL_FAILURES_FILE" "$pull_failures"
+      log "git pull failed; using existing checkout"
+      if [ "$pull_failures" -ge "$PULL_FAILURE_ALERT" ]; then
+        log "REPOSITORY STALE: git pull has failed $pull_failures cycles in a row; merged manifest changes are not reaching the site"
+      fi
+    fi
   elif [ -n "${REPO_URL:-}" ] && [ ! -e "$REPO_DIR/pyproject.toml" ]; then
     log "cloning $REPO_URL into $REPO_DIR"
     git clone --depth 1 ${REPO_BRANCH:+-b "$REPO_BRANCH"} "$REPO_URL" "$REPO_DIR"

@@ -13,6 +13,7 @@ from cairn.manifest import Lifecycle, Artifact, MajorLine, Release, Source, Stan
 from cairn.sync import SyncError, SyncStats, sync_all, sync_standard
 from cairn.sync import _artifact_record as S_artifact_record
 from cairn.sync import resolve as S_resolve
+from cairn.sync import atomic_write as S_atomic_write
 from cairn.nginx import write_routes
 from cairn.render import render_site
 from cairn.util import (
@@ -1727,3 +1728,147 @@ def test_dormancy_does_not_depend_on_what_is_already_on_the_volume(tmp_path):
     assert not planned.failures and not probed.failures
     assert planned.fetched == 0, "the sync fetched a release the gate does not check"
     assert not (site_dir(tmp_path) / "demo" / "v1.0.0").exists(), "a dormant release was written"
+
+
+def test_a_withdrawn_release_not_on_the_volume_is_not_damage(tmp_path):
+    stats = sync_all([_std(served=False)], tmp_path, log=lambda *a: None)
+
+    assert stats.recovered == 0, "nothing was rebuilt, so nothing may be reported as rebuilt"
+    assert stats.withdrawn_unrecorded == 0, "an empty root is not a damaged volume"
+    assert not (site_dir(tmp_path) / "demo" / "v1.0.0").exists(), "a withdrawn release was written"
+
+
+def test_a_withdrawn_release_with_files_but_no_record_is_reported(tmp_path):
+    vdir = site_dir(tmp_path) / "demo" / "v1.0.0"
+    vdir.mkdir(parents=True)
+    (vdir / "demo.xsd").write_bytes(b"<xs:schema/>")
+    lines: list[str] = []
+
+    stats = sync_all([_std(served=False)], tmp_path, log=lines.append)
+    print("\n".join(lines))
+
+    assert stats.withdrawn_unrecorded == 1
+    assert stats.recovered == 0, "nothing was rebuilt, so nothing may be reported as rebuilt"
+    assert not (vdir / "provenance.json").exists(), "an unverified record was invented"
+    assert (vdir / "demo.xsd").read_bytes() == b"<xs:schema/>", "a withdrawn release's files were touched"
+
+
+def test_an_interrupted_first_publication_is_finished_by_the_next_cycle(tmp_path):
+    """Artifacts are written one at a time and the record last. A first publication killed
+    between two artifact writes left a file and no record, which the next cycle read as a
+    published release that had lost its record: the file it never wrote was refused as
+    UNVERIFIABLE PUBLISHED FILE on every cycle, and the runbook sent an operator looking for an
+    independent copy of bytes that had never been served.
+    """
+    artifacts = [
+        Artifact(name="a.xsd", role="schema", from_="repo", path="a.xsd"),
+        Artifact(name="b.xsd", role="other", from_="repo", path="b.xsd"),
+    ]
+    std = _std(artifacts=artifacts)
+    vdir = site_dir(tmp_path) / "demo" / "v1.0.0"
+    real_atomic_write = S_atomic_write
+
+    def disk_fills_on_b(path, data):
+        if path.name == "b.xsd":
+            raise OSError(28, "No space left on device")
+        real_atomic_write(path, data)
+
+    with mock.patch("cairn.sync.http_client", lambda: _FakeClient(b"BYTES")), \
+            mock.patch("cairn.sync.atomic_write", disk_fills_on_b):
+        interrupted = sync_all([std], tmp_path, log=lambda *a: None)
+    print("interrupted:", interrupted.failures)
+    assert interrupted.failures, "the failed write must be reported"
+    assert (vdir / "a.xsd").exists() and not (vdir / "b.xsd").exists()
+    left_behind = json.loads((vdir / "provenance.json").read_text())
+    assert left_behind["lifecycle"] == "draft" and left_behind["artifacts"] == [], left_behind
+
+    lines: list[str] = []
+    with mock.patch("cairn.sync.http_client", lambda: _FakeClient(b"BYTES")):
+        resumed = sync_all([std], tmp_path, log=lines.append)
+    print("\n".join(lines))
+
+    assert not resumed.failures, resumed.failures
+    assert resumed.published == 1, "the resumed cycle is the publication, and is reported as one"
+    record = json.loads((vdir / "provenance.json").read_text())
+    assert record["lifecycle"] == "published"
+    assert sorted(a["name"] for a in record["artifacts"]) == ["a.xsd", "b.xsd"]
+    assert (vdir / "b.xsd").read_bytes() == b"BYTES"
+
+
+def test_a_completed_first_publication_leaves_no_placeholder(tmp_path):
+    with mock.patch("cairn.sync.http_client", lambda: _FakeClient(b"BYTES")):
+        stats = sync_all([_std()], tmp_path, log=lambda *a: None)
+    record = json.loads((site_dir(tmp_path) / "demo" / "v1.0.0" / "provenance.json").read_text())
+    assert stats.published == 1
+    assert record["lifecycle"] == "published" and len(record["artifacts"]) == 1, record
+
+
+ASSET_URL = "https://github.com/o/r/releases/download/main/demo.xsd"
+
+
+def _seed_release_asset(root, content: bytes, recorded_ref: str = "main"):
+    _seed(root, content)
+    prov_path = site_dir(root) / "demo" / "v1.0.0" / "provenance.json"
+    prov = json.loads(prov_path.read_text())
+    prov["artifacts"][0]["source"] = {
+        "from": "release-asset", "url": ASSET_URL, "repo": "o/r", "ref": recorded_ref, "commit": None,
+    }
+    prov_path.write_text(json.dumps(prov), encoding="utf-8")
+
+
+class _CountsRequests(_FakeClient):
+    def __init__(self, content: bytes):
+        super().__init__(content)
+        self.requests: list[str] = []
+
+    def get(self, url, headers=None):
+        self.requests.append(url)
+        response = super().get(url, headers)
+        if "/releases/tags/" in url:
+            response.json = lambda: {"assets": [{"name": "demo.xsd", "browser_download_url": ASSET_URL}]}
+        return response
+
+
+def _release_asset_std(release_tag=None):
+    return _std(artifacts=[
+        Artifact(name="demo.xsd", role="schema", from_="release-asset", asset="demo.xsd", release_tag=release_tag)
+    ])
+
+
+def test_a_frozen_release_asset_makes_no_api_call_on_an_ordinary_cycle(tmp_path):
+    """Resolving a release asset is a GitHub API call. Made on every cycle for a frozen artifact
+    that never fetches, it spent the rate limit, and once the upstream Release was deleted it
+    failed an intact, served release on every cycle."""
+    _seed_release_asset(tmp_path, b"FROZEN")
+    client = _CountsRequests(b"FROZEN")
+
+    stats = sync_standard(_release_asset_std(), tmp_path, client, log=lambda *a: None)
+
+    assert client.requests == [], client.requests
+    assert stats.skipped == 1 and not stats.failures
+
+
+def test_verify_still_resolves_a_frozen_release_asset(tmp_path):
+    _seed_release_asset(tmp_path, b"FROZEN")
+    client = _CountsRequests(b"FROZEN")
+
+    stats = sync_standard(_release_asset_std(), tmp_path, client, verify=True, log=lambda *a: None)
+
+    assert any("/releases/tags/main" in url for url in client.requests), client.requests
+    assert stats.verified == 1
+
+
+def test_a_repointed_release_asset_is_resolved_again_and_refused_on_verify(tmp_path):
+    """The record only stands in for the API while the manifest still names the same tag.
+
+    An ordinary cycle never fetches a frozen artifact, so it does not compare coordinates either:
+    a repoint is refused by the pull-request gate, and by the verify pass, as for any source.
+    """
+    _seed_release_asset(tmp_path, b"FROZEN")
+    ordinary = _CountsRequests(b"FROZEN")
+    sync_standard(_release_asset_std(release_tag="v2"), tmp_path, ordinary, log=lambda *a: None)
+    assert any("/releases/tags/v2" in url for url in ordinary.requests), ordinary.requests
+
+    with pytest.raises(SyncError, match="FROZEN VERSION REPOINTED"):
+        sync_standard(_release_asset_std(release_tag="v2"), tmp_path, _CountsRequests(b"FROZEN"),
+                      verify=True, log=lambda *a: None)

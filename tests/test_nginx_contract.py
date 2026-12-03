@@ -25,7 +25,7 @@ import pytest
 
 from cairn.manifest import Lifecycle, Artifact, MajorLine, Release, RuleSet, Source, Standard, Steward
 from cairn.nginx import render_routes
-from cairn.util import TEMP_PREFIX
+from cairn.util import SITE_LOCK_NAME, TEMP_PREFIX
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 NGINX_IMAGE = "nginx:1.27-alpine"
@@ -125,6 +125,7 @@ def _write_site(root: Path) -> None:
     # sits under a generated route's prefix, which is where the guard's ordering matters.
     (root / f"{TEMP_PREFIX}leftover").write_text("partial", encoding="utf-8")
     (release / f"{TEMP_PREFIX}leftover").write_text("partial", encoding="utf-8")
+    (root / SITE_LOCK_NAME).write_text("", encoding="utf-8")
 
 
 @pytest.fixture(scope="module")
@@ -237,6 +238,10 @@ def test_redirects_stay_relative(client):
 
 def test_schemas_are_readable_cross_origin(client):
     assert client.get("/demo/v1.0.0/demo.xsd").headers["access-control-allow-origin"] == "*"
+
+
+def test_the_site_lock_is_never_served(client):
+    assert client.get(f"/{SITE_LOCK_NAME}").status_code == 404
 
 
 def test_unknown_paths_are_not_found(client):

@@ -27,6 +27,7 @@ from dataclasses import dataclass, replace, field
 from datetime import datetime, timezone
 from enum import StrEnum
 from pathlib import Path
+from urllib.parse import unquote
 
 import httpx
 
@@ -103,6 +104,31 @@ def _repo_owner_name(repo: str) -> tuple[str, str]:
     return owner, name
 
 
+def _release_asset_tag(std: Standard, publication: Publication, art: Artifact) -> str | None:
+    return art.release_tag or publication.ref or std.source.ref
+
+
+def _recorded_release_asset(std: Standard, publication: Publication, art: Artifact, frozen: dict) -> Resolved | None:
+    """Where a frozen release asset was published from, if the manifest still names that place.
+
+    Resolving a release asset is a GitHub API call, and a frozen artifact on its fast path never
+    fetches, so resolving it anyway cost an API call per artifact per cycle - and once the
+    upstream Release was deleted, failed an intact, served release on every cycle. The record
+    already holds the answer whenever the manifest's repo, tag and asset still lead to it.
+    """
+    source = frozen.get("source")
+    if art.from_ != "release-asset" or not isinstance(source, dict) or not source.get("url"):
+        return None
+    repo = art.repo or std.source.repo
+    tag = _release_asset_tag(std, publication, art)
+    asset_name = unquote(source["url"].rsplit("/", 1)[-1])
+    if source.get("repo") != repo or source.get("ref") != tag:
+        return None
+    if not (asset_name == art.asset or fnmatch.fnmatch(asset_name, art.asset)):
+        return None
+    return Resolved(url=source["url"], repo=repo, ref=tag)
+
+
 def resolve(std: Standard, publication: Publication, art: Artifact, client: httpx.Client) -> Resolved:
     """Turn an artifact declaration into a concrete download URL.
 
@@ -129,7 +155,7 @@ def resolve(std: Standard, publication: Publication, art: Artifact, client: http
         return Resolved(url=f"https://{owner}.github.io/{name}/{art.path}", repo=repo)
 
     if art.from_ == "release-asset":
-        tag = art.release_tag or publication.ref or std.source.ref
+        tag = _release_asset_tag(std, publication, art)
         if not tag:
             raise SyncError(f"{std.id} {publication.slug} {art.name}: release-asset needs a release_tag")
         api = f"{API_BASE}/repos/{repo}/releases/tags/{tag}"
@@ -309,6 +335,7 @@ class SyncStats:
     repaired: int = 0
     restored: int = 0
     recovered: int = 0
+    withdrawn_unrecorded: int = 0
     unreadable: int = 0
     unreachable: int = 0
     # (standard id, message) for standards that failed. Collected rather than raised so one
@@ -741,9 +768,15 @@ def _plan_publication(
 
     planned: list[PlannedArtifact] = []
     for art in publication.artifacts:
-        resolved = resolve(std, publication, art, client)
         dest = vdir / art.name
         frozen = prior_arts.get(art.name)
+        fast_path = (
+            frozen_promise and not verify and not mutable
+            and frozen is not None and frozen.get("sha256") and dest.exists()
+        )
+        resolved = (fast_path and _recorded_release_asset(std, publication, art, frozen)) or resolve(
+            std, publication, art, client
+        )
 
         source_state = _source_state(frozen or {}, art, resolved)
         evidence = Evidence(
@@ -892,6 +925,16 @@ def _commit_publication(std: Standard, plan: PublicationPlan, stats: SyncStats, 
     if strays:
         log(f"  [tidy] {std.id} {publication.slug}: removed {strays} stranded temp file(s)")
 
+    # Artifacts are written one at a time and the record last. A first publication interrupted
+    # in between left bytes with no record, which the next cycle reads as a published release
+    # that lost its record: every file it did not get to was refused as unverifiable, for good.
+    # A draft record written first makes an interrupted publication read as one that has not
+    # happened yet, so the next cycle publishes it again. Only when there is no record at all:
+    # a draft record already says exactly this.
+    if plan.publishing and plan.prior is None:
+        placeholder = _provenance_document(std, publication, Lifecycle.DRAFT, [])
+        atomic_write(plan.vdir / PROVENANCE_NAME, (json.dumps(placeholder, indent=2) + "\n").encode())
+
     for item in plan.artifacts:
         if item.action is Action.WRITE:
             atomic_write(item.dest, item.data)
@@ -1008,6 +1051,18 @@ def _parse_sums(data: bytes | None) -> list[tuple[str, str]] | None:
     return pairs
 
 
+def _provenance_document(std: Standard, publication: Publication, lifecycle: Lifecycle, records: list[dict]) -> dict:
+    return {
+        "standard": std.id,
+        **publication.record_identity(),
+        "lifecycle": str(lifecycle),
+        "served": publication.served,
+        "generated_by": "cairn sync",
+        "updated_at": _now(),
+        "artifacts": records,
+    }
+
+
 def _write_publication_metadata(std: Standard, plan: PublicationPlan, stats: SyncStats, *, log) -> None:
     """Rewrite provenance.json and SHA256SUMS only when the recorded set actually changed.
 
@@ -1033,16 +1088,21 @@ def _write_publication_metadata(std: Standard, plan: PublicationPlan, stats: Syn
         # touched, and SHA256SUMS is left alone, because the artifact records are the prior
         # ones carried forward and may predate checksum recording entirely.
         if prior is None:
-            # Nothing to correct and nothing safe to rebuild: corroborating the files would
-            # mean fetching, which is the one thing dormancy forbids, and recording them
-            # unchecked would certify bytes nobody has verified. Re-serving the release ends
-            # dormancy and puts it back on the ordinary published path, which restores or
-            # refuses; until then this is reported rather than repaired.
-            # Not stats.unreadable: that counter is the CLI's source for PERMISSION REPAIR
-            # FAILED, whose runbook entry sends an operator to check volume ownership for a
-            # URL answering 403. No mode is involved here, nothing is unreadable, and these
-            # URLs answer 410. Counted as a damaged record instead, which is what it is.
-            stats.recovered += 1
+            # No record and no files is what every image build, restored volume and first
+            # deploy starts from. The URLs answer 410 and nothing on the volume is damaged, so
+            # it is not counted: counting it exited 3, which fails the image build for good
+            # the moment any release is withdrawn.
+            if not any((plan.vdir / art.name).exists() for art in publication.artifacts):
+                log(f"  [skip] {std.id} {publication.slug}: withdrawn, and not on this volume")
+                return
+            # Files but no record. Nothing to correct and nothing safe to rebuild: corroborating
+            # the files would mean fetching, which is the one thing dormancy forbids, and
+            # recording them unchecked would certify bytes nobody has verified. Re-serving the
+            # release ends dormancy and puts it back on the ordinary published path, which
+            # restores or refuses; until then this is reported rather than repaired.
+            # Its own counter, not `recovered`: nothing was rebuilt, and that counter's
+            # message says something was.
+            stats.withdrawn_unrecorded += 1
             log(
                 f"  [WARN] {std.id} {publication.slug}: no provenance record, and this {publication.noun}\n"
                 f"         is not served, so it cannot be rebuilt without fetching. Set served: true to\n"
@@ -1054,15 +1114,7 @@ def _write_publication_metadata(std: Standard, plan: PublicationPlan, stats: Syn
             log(f"  [meta] {std.id} {publication.slug}/{PROVENANCE_NAME} (served: {publication.served})")
         return
 
-    provenance = {
-        "standard": std.id,
-        **publication.record_identity(),
-        "lifecycle": str(publication.lifecycle),
-        "served": publication.served,
-        "generated_by": "cairn sync",
-        "updated_at": _now(),
-        "artifacts": records,
-    }
+    provenance = _provenance_document(std, publication, publication.lifecycle, records)
 
     expected_sums = "".join(f"{r['sha256']}  {r['name']}\n" for r in records).encode()
 

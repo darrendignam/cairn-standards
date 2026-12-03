@@ -40,8 +40,14 @@ def _exit_code_defs() -> str:
     return out.getvalue()
 
 
-def _run_one_cycle(tmp_path: Path, *, build_rc: int, sync_rc: int = 0) -> str:
-    """Start the loop, let it finish one cycle, stop it, and return everything it logged."""
+def _run_cycles(
+    tmp_path: Path, *, build_rc: int = 0, sync_rc: int = 0, cycles: int = 1, pulls: list[int] | None = None,
+) -> str:
+    """Start the loop, let it finish *cycles* cycles, stop it, and return everything it logged.
+
+    With *pulls*, the repo directory is a git checkout and a stubbed `git pull` exits with each
+    code in turn, then 0 once the list runs out.
+    """
     stub_dir = tmp_path / "bin"
     stub_dir.mkdir()
     stub = stub_dir / "cairn"
@@ -61,6 +67,20 @@ def _run_one_cycle(tmp_path: Path, *, build_rc: int, sync_rc: int = 0) -> str:
 
     repo = tmp_path / "repo"
     repo.mkdir()
+    if pulls is not None:
+        (repo / ".git").mkdir()
+        queue = tmp_path / "pull-codes"
+        queue.write_text("".join(f"{code}\n" for code in pulls), encoding="utf-8")
+        git = stub_dir / "git"
+        git.write_text(
+            "#!/bin/sh\n"
+            f"queue='{queue}'\n"
+            "code=$(head -n 1 \"$queue\")\n"
+            "tail -n +2 \"$queue\" > \"$queue.next\" && mv \"$queue.next\" \"$queue\"\n"
+            "exit \"${code:-0}\"\n",
+            encoding="utf-8",
+        )
+        git.chmod(0o755)
 
     # Built from nothing, not layered over os.environ. The script reads REPO_URL and clones
     # from it when the repo directory has no .git, so a developer with REPO_URL exported would
@@ -71,8 +91,9 @@ def _run_one_cycle(tmp_path: Path, *, build_rc: int, sync_rc: int = 0) -> str:
         "REPO_DIR": str(repo),
         "CAIRN_SITE_DIR": str(tmp_path / "site"),
         "CAIRN_ROUTES_FILE": str(tmp_path / "conf" / "cairn-routes.conf"),
-        # Long enough that the process is asleep, not mid-cycle, when it is asked to stop.
-        "SYNC_INTERVAL": "3600",
+        # Long enough that the process is asleep, not mid-cycle, when it is asked to stop. With
+        # several cycles to watch it cannot be, so those sleep for no time at all.
+        "SYNC_INTERVAL": "3600" if cycles == 1 else "0",
         "VERIFY_INTERVAL": "3600",
     }
 
@@ -86,14 +107,17 @@ def _run_one_cycle(tmp_path: Path, *, build_rc: int, sync_rc: int = 0) -> str:
     watchdog = threading.Timer(READ_TIMEOUT_SECONDS, proc.kill)
     watchdog.start()
     lines = []
+    completed = 0
     try:
         for line in proc.stdout:
             lines.append(line)
-            if "sleeping" in line:
+            completed += "sleeping" in line
+            if completed == cycles:
                 break
         else:
             pytest.fail(
-                f"the loop never completed a cycle within {READ_TIMEOUT_SECONDS}s:\n{''.join(lines)}"
+                f"the loop completed {completed} of {cycles} cycle(s) within {READ_TIMEOUT_SECONDS}s:\n"
+                f"{''.join(lines)}"
             )
         return "".join(lines)
     finally:
@@ -113,7 +137,7 @@ def test_a_build_that_reports_something_is_not_a_failed_build(tmp_path):
     the disk over an encoding problem in one markdown file."""
     from cairn.cli import EXIT_ATTENTION
 
-    log = _run_one_cycle(tmp_path, build_rc=EXIT_ATTENTION)
+    log = _run_cycles(tmp_path, build_rc=EXIT_ATTENTION)
 
     assert "BUILD FAILED" not in log, "a degraded page was reported as a render that produced nothing"
     assert "cycle complete" in log
@@ -123,7 +147,7 @@ def test_a_build_that_produced_nothing_is_still_reported(tmp_path):
     """The counterpart: the fix above must not have made the marker unreachable."""
     from cairn.cli import EXIT_INCOMPLETE
 
-    log = _run_one_cycle(tmp_path, build_rc=EXIT_INCOMPLETE)
+    log = _run_cycles(tmp_path, build_rc=EXIT_INCOMPLETE)
 
     assert "BUILD FAILED" in log
 
@@ -134,7 +158,7 @@ def test_a_failed_build_does_not_suppress_the_verify_stamp(tmp_path):
     and re-downloaded the whole frozen corpus, indefinitely."""
     from cairn.cli import EXIT_INCOMPLETE
 
-    _run_one_cycle(tmp_path, build_rc=EXIT_INCOMPLETE)
+    _run_cycles(tmp_path, build_rc=EXIT_INCOMPLETE)
 
     stamp = tmp_path / "conf" / ".cairn-last-verify"
     assert stamp.is_file() and stamp.read_text().strip().isdigit()
@@ -144,7 +168,7 @@ def test_a_sync_that_did_not_finish_is_not_stamped(tmp_path):
     """Nothing can be concluded about the artifacts a dead run never reached."""
     from cairn.cli import EXIT_INCOMPLETE
 
-    log = _run_one_cycle(tmp_path, build_rc=0, sync_rc=EXIT_INCOMPLETE)
+    log = _run_cycles(tmp_path, build_rc=0, sync_rc=EXIT_INCOMPLETE)
 
     assert "cycle FAILED" in log
     assert not (tmp_path / "conf" / ".cairn-last-verify").exists()
@@ -156,7 +180,7 @@ def test_an_unfinished_sync_and_a_failed_build_are_both_reported(tmp_path):
     unfinished sync was read as a completed one and stamped. Both answers have to survive."""
     from cairn.cli import EXIT_INCOMPLETE
 
-    log = _run_one_cycle(tmp_path, build_rc=EXIT_INCOMPLETE, sync_rc=EXIT_INCOMPLETE)
+    log = _run_cycles(tmp_path, build_rc=EXIT_INCOMPLETE, sync_rc=EXIT_INCOMPLETE)
 
     assert "cycle FAILED" in log, "an unfinished sync was reported as a completed cycle"
     assert "BUILD FAILED" in log, "the failed render was lost"
@@ -168,7 +192,7 @@ def test_a_cycle_needing_attention_still_stamps_when_the_build_failed(tmp_path):
     artifacts were checked, so it must not change the stamp in either direction."""
     from cairn.cli import EXIT_ATTENTION, EXIT_INCOMPLETE
 
-    log = _run_one_cycle(tmp_path, build_rc=EXIT_INCOMPLETE, sync_rc=EXIT_ATTENTION)
+    log = _run_cycles(tmp_path, build_rc=EXIT_INCOMPLETE, sync_rc=EXIT_ATTENTION)
 
     assert "needs attention" in log
     assert "BUILD FAILED" in log
@@ -238,3 +262,51 @@ def test_the_loop_refuses_to_start_against_a_cairn_it_disagrees_with(tmp_path):
 
     assert result.returncode == 1
     assert "BUILD_RC_ATTENTION" in result.stdout
+
+
+def _stale_lines(log: str) -> list[str]:
+    return [line for line in log.splitlines() if "REPOSITORY STALE" in line]
+
+
+def test_a_single_failed_pull_is_logged_without_the_marker(tmp_path):
+    """One network blip leaves a checkout that is still correct, and is not worth waking anyone."""
+    log = _run_cycles(tmp_path, pulls=[1])
+
+    assert "git pull failed; using existing checkout" in log
+    assert not _stale_lines(log), log
+
+
+def test_pulls_failing_cycle_after_cycle_are_reported(tmp_path):
+    """The loop logged each failure and carried on, so a revoked deploy key or a rewritten
+    upstream left the site frozen at an old registry for good with nothing alert-worthy said."""
+    log = _run_cycles(tmp_path, cycles=4, pulls=[1, 1, 1, 1])
+    print(log)
+
+    stale = _stale_lines(log)
+    assert len(stale) == 2, f"expected the marker on the third and fourth failures, got {stale}"
+    assert "failed 3 cycles in a row" in stale[0]
+
+
+def test_a_successful_pull_resets_the_count(tmp_path):
+    log = _run_cycles(tmp_path, cycles=5, pulls=[1, 1, 0, 1, 1])
+    print(log)
+
+    assert log.count("git pull failed") == 4
+    assert not _stale_lines(log), "failures either side of a good pull were added together"
+
+
+def test_the_count_survives_a_restart(tmp_path):
+    """A container restart must not quietly start the count again."""
+    first, second = tmp_path / "first", tmp_path / "second"
+    first.mkdir()
+    _run_cycles(first, cycles=2, pulls=[1, 1])
+    counter = first / "conf" / ".cairn-pull-failures"
+    assert counter.read_text().strip() == "2"
+
+    # A new container on the same persistent conf volume: everything else starts afresh.
+    second.mkdir()
+    (second / "conf").mkdir()
+    (second / "conf" / ".cairn-pull-failures").write_text(counter.read_text())
+    log = _run_cycles(second, pulls=[1])
+
+    assert _stale_lines(log), log

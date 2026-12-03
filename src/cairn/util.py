@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import os
 import re
 import tempfile
+import time
+from contextlib import contextmanager
 from datetime import datetime
 from enum import StrEnum
 from pathlib import Path
@@ -83,6 +86,65 @@ def _drop_foreign_authorization(request: httpx.Request) -> None:
         request.headers.pop("Authorization", None)
 
 
+# Bounds on one response. httpx's timeout applies to each read, so an upstream that sends a
+# byte every 29 seconds never trips it, and the whole body is held in memory: either way one
+# hostile or broken `from: url` host could stall the single-threaded sync loop indefinitely.
+MAX_RESPONSE_BYTES = 256 * 1024 * 1024
+RESPONSE_DEADLINE_SECONDS = 300.0
+
+
+class ResponseTooLarge(httpx.TransportError):
+    """A response declared, or delivered, more bytes than any artifact Cairn serves should have."""
+
+
+class _BoundedStream(httpx.SyncByteStream):
+    def __init__(self, inner: httpx.SyncByteStream, request: httpx.Request, deadline: float, clock) -> None:
+        self._inner = inner
+        self._request = request
+        self._deadline = deadline
+        self._clock = clock
+
+    def __iter__(self):
+        received = 0
+        for chunk in self._inner:
+            received += len(chunk)
+            if received > MAX_RESPONSE_BYTES:
+                raise ResponseTooLarge(
+                    f"response passed {MAX_RESPONSE_BYTES} bytes", request=self._request
+                )
+            if self._clock() > self._deadline:
+                raise httpx.ReadTimeout(
+                    f"response took longer than {RESPONSE_DEADLINE_SECONDS:.0f}s", request=self._request
+                )
+            yield chunk
+
+    def close(self) -> None:
+        self._inner.close()
+
+
+class _BoundedTransport(httpx.BaseTransport):
+    """Applies MAX_RESPONSE_BYTES and RESPONSE_DEADLINE_SECONDS to every response, hop by hop."""
+
+    def __init__(self, inner: httpx.BaseTransport, clock=time.monotonic) -> None:
+        self._inner = inner
+        self._clock = clock
+
+    def handle_request(self, request: httpx.Request) -> httpx.Response:
+        deadline = self._clock() + RESPONSE_DEADLINE_SECONDS
+        response = self._inner.handle_request(request)
+        declared = response.headers.get("Content-Length", "")
+        if declared.isdigit() and int(declared) > MAX_RESPONSE_BYTES:
+            response.close()
+            raise ResponseTooLarge(
+                f"response declares {declared} bytes, more than {MAX_RESPONSE_BYTES}", request=request
+            )
+        response.stream = _BoundedStream(response.stream, request, deadline, self._clock)
+        return response
+
+    def close(self) -> None:
+        self._inner.close()
+
+
 def http_client(transport: httpx.BaseTransport | None = None) -> httpx.Client:
     """An HTTP client with our UA, sending GITHUB_TOKEN (or GH_TOKEN) to GitHub hosts only."""
     token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
@@ -92,7 +154,7 @@ def http_client(transport: httpx.BaseTransport | None = None) -> httpx.Client:
         event_hooks={"request": [_drop_foreign_authorization]},
         timeout=30.0,
         follow_redirects=True,
-        transport=transport,
+        transport=_BoundedTransport(transport or httpx.HTTPTransport()),
     )
 
 
@@ -287,6 +349,30 @@ def reap_temp_files(directory: Path) -> int:
     write-once. Best-effort, and never a reason to fail a sync.
     """
     return _reap(directory.glob(f"{TEMP_PREFIX}*"))
+
+
+# A dotfile, so nginx refuses to serve it, and not `.cairn-tmp-*`, so nothing reaps it.
+SITE_LOCK_NAME = ".cairn-lock"
+
+
+@contextmanager
+def exclusive_site_lock(site: Path, log=print):
+    """Hold the document root for one `cairn sync` or `cairn build` at a time.
+
+    The render reaps every `.cairn-tmp-*` under the root, and the sync writes through exactly
+    such files. A manual `cairn sync --standard` on the deployment's volume - which the
+    publishing runbook asks for - running while the loop rendered could lose its in-flight
+    temp file and fail mid-publication. A second run waits rather than failing, because the
+    loop's steps are short and the manual run is usually the one a person is watching.
+    """
+    site.mkdir(parents=True, exist_ok=True)
+    with open(site / SITE_LOCK_NAME, "a") as handle:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            log(f"Waiting for another cairn run to finish with {site} ...")
+            fcntl.flock(handle, fcntl.LOCK_EX)
+        yield
 
 
 def reap_temp_tree(directory: Path) -> int:

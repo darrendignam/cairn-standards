@@ -169,6 +169,10 @@ artifact and then overwrite it with its own metadata.
 - `github-pages` derives the host from the repo, so `repo` must be the Pages repo and `path`
   is the path within the published site.
 
+Every download, from any source, must finish within 300 seconds and stay under 256 MiB.
+A slower or larger response fails that artifact's standard for the cycle rather than
+holding up the rest of the registry.
+
 ### DTDs are not supported yet
 
 Cairn serves XSD, RELAX NG, NVDL, Schematron, tag libraries and documentation. It does **not**

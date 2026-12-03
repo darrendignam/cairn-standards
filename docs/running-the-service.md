@@ -77,6 +77,13 @@ sync. The generated routes file is the part that updates by itself; the static c
 
 **Anything in `src/cairn/`.** Same reasoning: it is the syncer image.
 
+## Running cairn by hand on a live volume
+
+`cairn sync` and `cairn build` take an exclusive lock on the document root (a `.cairn-lock`
+file there, which nginx never serves). A manual run started while the loop is mid-step prints
+`Waiting for another cairn run to finish` and carries on when the loop's step ends; the loop
+waits for a manual run the same way. `cairn sync --dry-run` writes nothing and takes no lock.
+
 ## A `GITHUB_TOKEN` is optional but recommended
 
 Public `raw.githubusercontent.com` fetches need no authentication, but the GitHub API calls do
