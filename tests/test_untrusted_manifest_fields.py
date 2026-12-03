@@ -106,3 +106,42 @@ def test_the_summary_is_escaped_when_there_is_no_overview(tmp_path):
 
     assert "<img src=x" not in page, "the summary reached the page as markup"
     assert "&lt;img src=x onerror=alert(1)&gt; &amp; &lt;b&gt;bold&lt;/b&gt;" in page
+
+
+ARTIFACT = "{ name: demo.xsd, role: schema, from: repo, path: demo.xsd }"
+
+TRAVERSALS = {
+    "artifact path": ("path: demo.xsd }", "path: ../../evil/other/main/a.xsd }"),
+    "artifact path, encoded": ("path: demo.xsd }", "path: '%2e%2e/%2E%2E/evil/a.xsd' }"),
+    "artifact path, leading slash": ("path: demo.xsd }", "path: /demo.xsd }"),
+    "artifact path, empty segment": ("path: demo.xsd }", "path: xml//demo.xsd }"),
+    "artifact path, backslash": ("path: demo.xsd }", "path: '..\\\\evil\\\\a.xsd' }"),
+    "artifact ref": ("path: demo.xsd }", "path: demo.xsd, ref: ../../evil/other/main }"),
+    "artifact repo": ("path: demo.xsd }", "path: demo.xsd, repo: ../evil }"),
+    "release ref": ("ref: v1.0.0", "ref: v1.0.0/../../../evil/repo/main"),
+    "source ref": ("ref: main }", "ref: ./main }"),
+    "source repo": ("repo: owner/repo,", "repo: ../repo,"),
+}
+
+
+@pytest.mark.parametrize("case", TRAVERSALS)
+def test_a_locator_that_walks_out_of_its_repository_is_refused(tmp_path, case):
+    old, new = TRAVERSALS[case]
+    assert MANIFEST.count(old) == 1, f"fixture anchor {old!r} is not unique"
+    with pytest.raises(ManifestError, match="outside the repository it names") as caught:
+        _load(tmp_path, MANIFEST.replace(old, new))
+    print(f"{case} refused with:\n{caught.value}")
+
+
+def test_a_release_asset_tag_that_walks_out_is_refused(tmp_path):
+    body = MANIFEST.replace(ARTIFACT, "{ name: demo.xsd, role: schema, from: release-asset, asset: demo.xsd, release_tag: ../../../user }")
+    with pytest.raises(ManifestError, match="release_tag"):
+        _load(tmp_path, body)
+
+
+@pytest.mark.parametrize("ref", ["main", "v1.0.0", "release/2026-07", "EAS-2026-07", "a1b2c3d"])
+@pytest.mark.parametrize("path", ["demo.xsd", "xml-schemas/ead/ead.xsd", ".github/x.xsd", "v1.2/demo.xsd"])
+def test_ordinary_refs_and_paths_are_accepted(tmp_path, ref, path):
+    body = MANIFEST.replace("ref: v1.0.0", f"ref: {ref}").replace("path: demo.xsd }", f"path: {path} }}")
+    standards, _ = _load(tmp_path, body)
+    assert standards[0].releases[0].artifacts[0].path == path

@@ -247,6 +247,9 @@ A manifest can be perfectly schema-valid and still fail these:
 - every release's major has a `major_lines` entry
 - no duplicate artifact names within one release or revision
 - each artifact carries the locator field its `from` requires
+- no `repo`, `ref`, `path` or `release_tag` (on the source, a publication or an artifact) has
+  an empty, `.` or `..` segment, a backslash, or a percent-encoded separator, any of which
+  would fetch from a different repository than the one recorded in provenance
 - each artifact name is a bare filename and is not one Cairn generates
 - a rules revision's label is a real calendar date, and `applies_to` has a `major_lines` entry,
   and no two revisions share a major line and a label

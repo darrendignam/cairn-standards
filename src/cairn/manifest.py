@@ -491,6 +491,39 @@ _LOCATOR_REQUIREMENTS = {
 }
 
 
+# Path segments of a GitHub URL Cairn builds: raw.githubusercontent.com/<repo>/<ref>/<path> and
+# api.github.com/repos/<repo>/... A `.` or `..` segment, an empty one, or the percent-encoded
+# form of either walks out of the repository the manifest names, so the bytes would come from
+# somewhere the provenance record does not say. A valid git ref or repository path never has one.
+_ENCODED_SEPARATORS = ("%2e", "%2f", "%5c")
+
+
+def _leaves_its_repository(value: str) -> bool:
+    lowered = value.lower()
+    if "\\" in value or any(code in lowered for code in _ENCODED_SEPARATORS):
+        return True
+    return any(segment in ("", ".", "..") for segment in value.split("/"))
+
+
+def _locator_checks(std: Standard) -> list[str]:
+    def check(where: str, field_name: str, value: str | None) -> list[str]:
+        if value is None or not _leaves_its_repository(value):
+            return []
+        return [
+            f"{where}: {field_name} {value!r} has an empty, '.' or '..' segment, or an encoded "
+            f"separator, so it would fetch from outside the repository it names"
+        ]
+
+    errors = check("source", "repo", std.source.repo) + check("source", "ref", std.source.ref)
+    for pub in std.publications():
+        errors += check(f"{pub.noun} {pub.slug}", "ref", pub.ref)
+        for art in pub.artifacts:
+            where = f"{pub.noun} {pub.slug} artifact '{art.name}'"
+            for field_name in ("repo", "ref", "path", "release_tag"):
+                errors += check(where, field_name, getattr(art, field_name))
+    return errors
+
+
 def _rules_checks(std: Standard) -> list[str]:
     """Consistency the schema cannot express, for the rules line only.
 
@@ -602,6 +635,7 @@ def _semantic_checks(std: Standard, manifest_file: Path) -> list[str]:
             errors.append(f"release major {major} has no major_lines entry")
 
     errors.extend(_rules_checks(std))
+    errors.extend(_locator_checks(std))
 
     for rel in std.publications():
         names = [a.name for a in rel.artifacts]
