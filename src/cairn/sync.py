@@ -27,6 +27,7 @@ from dataclasses import dataclass, replace, field
 from datetime import datetime, timezone
 from enum import StrEnum
 from pathlib import Path
+from urllib.parse import unquote
 
 import httpx
 
@@ -103,6 +104,31 @@ def _repo_owner_name(repo: str) -> tuple[str, str]:
     return owner, name
 
 
+def _release_asset_tag(std: Standard, publication: Publication, art: Artifact) -> str | None:
+    return art.release_tag or publication.ref or std.source.ref
+
+
+def _recorded_release_asset(std: Standard, publication: Publication, art: Artifact, frozen: dict) -> Resolved | None:
+    """Where a frozen release asset was published from, if the manifest still names that place.
+
+    Resolving a release asset is a GitHub API call, and a frozen artifact on its fast path never
+    fetches, so resolving it anyway cost an API call per artifact per cycle - and once the
+    upstream Release was deleted, failed an intact, served release on every cycle. The record
+    already holds the answer whenever the manifest's repo, tag and asset still lead to it.
+    """
+    source = frozen.get("source")
+    if art.from_ != "release-asset" or not isinstance(source, dict) or not source.get("url"):
+        return None
+    repo = art.repo or std.source.repo
+    tag = _release_asset_tag(std, publication, art)
+    asset_name = unquote(source["url"].rsplit("/", 1)[-1])
+    if source.get("repo") != repo or source.get("ref") != tag:
+        return None
+    if not (asset_name == art.asset or fnmatch.fnmatch(asset_name, art.asset)):
+        return None
+    return Resolved(url=source["url"], repo=repo, ref=tag)
+
+
 def resolve(std: Standard, publication: Publication, art: Artifact, client: httpx.Client) -> Resolved:
     """Turn an artifact declaration into a concrete download URL.
 
@@ -129,7 +155,7 @@ def resolve(std: Standard, publication: Publication, art: Artifact, client: http
         return Resolved(url=f"https://{owner}.github.io/{name}/{art.path}", repo=repo)
 
     if art.from_ == "release-asset":
-        tag = art.release_tag or publication.ref or std.source.ref
+        tag = _release_asset_tag(std, publication, art)
         if not tag:
             raise SyncError(f"{std.id} {publication.slug} {art.name}: release-asset needs a release_tag")
         api = f"{API_BASE}/repos/{repo}/releases/tags/{tag}"
@@ -742,9 +768,15 @@ def _plan_publication(
 
     planned: list[PlannedArtifact] = []
     for art in publication.artifacts:
-        resolved = resolve(std, publication, art, client)
         dest = vdir / art.name
         frozen = prior_arts.get(art.name)
+        fast_path = (
+            frozen_promise and not verify and not mutable
+            and frozen is not None and frozen.get("sha256") and dest.exists()
+        )
+        resolved = (fast_path and _recorded_release_asset(std, publication, art, frozen)) or resolve(
+            std, publication, art, client
+        )
 
         source_state = _source_state(frozen or {}, art, resolved)
         evidence = Evidence(
