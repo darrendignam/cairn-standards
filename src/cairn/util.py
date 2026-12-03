@@ -427,6 +427,17 @@ def media_type_for(name: str, override: str | None = None) -> str:
     return _EXT_MEDIA_TYPES.get(ext, "application/octet-stream")
 
 
+# Re-checked with a strict anchor for the same reason as an artifact name: the schema's pattern
+# is ECMA-262, where `$` also matches before a trailing newline. A version is written into
+# comments and paths in the generated routes file, so `1.0.0\n` validated, split a comment,
+# and left a bare line that nginx refused.
+_SEMVER = re.compile(r"\A\d+\.\d+\.\d+\Z")
+
+
+def is_semver(value: str) -> bool:
+    return _SEMVER.match(value) is not None
+
+
 def semver_key(version: str) -> tuple[int, int, int]:
     parts = version.split(".")
     if len(parts) != 3:

@@ -29,7 +29,7 @@ based_on: "International Standard for Describing Functions (ISDF), 2007"   # opt
 
 `id` is the URL segment: `standards.openpreservation.org/<id>`. It must match the folder name,
 and it must **not** encode the responsible organisation. Organisations change; the identifier
-should not.
+should not. `assets` and `healthz` are taken by the site itself and cannot be used.
 
 ## Steward and links
 
@@ -245,8 +245,11 @@ every URL a page links to or Cairn downloads (`links[].url`, `steward.homepage`,
 `steward.github`, an artifact's `url`) must be an absolute `http://` or `https://` URL.
 A manifest can be perfectly schema-valid and still fail these:
 
-- `id` matches the folder name
-- no duplicate release versions
+- `id` matches the folder name, and is not `assets` or `healthz`
+- every version (`version`, `latest`, `tested_against`, `minimum_version`) is exactly `X.Y.Z`.
+  The schema's pattern lets a trailing newline through, which would break the generated nginx
+  routes
+- no duplicate release versions, and no major line listed twice
 - every `major_lines[].latest` names a release that exists, is in that major line, and is served
 - every release's major has a `major_lines` entry
 - no duplicate artifact names within one release or revision

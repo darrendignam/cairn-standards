@@ -12,11 +12,12 @@ import yaml
 from jsonschema import Draft202012Validator
 
 from . import BASE_URL
-from .config import GENERATED_NAMES, RULES_SEGMENT, schema_path, standards_dir
+from .config import GENERATED_NAMES, RESERVED_IDS, RULES_SEGMENT, schema_path, standards_dir
 from .util import (
     _SAFE_ARTIFACT_NAME,
     DecodeError,
     is_dated_revision,
+    is_semver,
     media_type_for,
     read_text,
     semver_key,
@@ -608,10 +609,33 @@ def _rules_checks(std: Standard) -> list[str]:
     return errors
 
 
+def _version_fields(std: Standard) -> list[tuple[str, str]]:
+    fields = [("release version", rel.version) for rel in std.releases]
+    fields += [(f"major_line v{ml.major}: latest", ml.latest) for ml in std.major_lines]
+    for rules in std.rules:
+        for field_name in ("tested_against", "minimum_version"):
+            version = getattr(rules, field_name)
+            if version is not None:
+                fields.append((f"rules revision {rules.revision}: {field_name}", version))
+    return fields
+
+
 def _semantic_checks(std: Standard, manifest_file: Path) -> list[str]:
     errors: list[str] = []
     if std.directory and std.id != std.directory.name:
         errors.append(f"id '{std.id}' does not match folder name '{std.directory.name}'")
+    if std.id in RESERVED_IDS:
+        errors.append(f"id '{std.id}' is reserved: /{std.id} is already part of the site itself")
+
+    for field_name, version in _version_fields(std):
+        if not is_semver(version):
+            errors.append(f"{field_name} {version!r} is not a version of the form X.Y.Z")
+
+    majors = [ml.major for ml in std.major_lines]
+    dupe_majors = sorted({m for m in majors if majors.count(m) > 1})
+    if dupe_majors:
+        # Each entry emits its own `location = /<id>/vN`, and nginx refuses the duplicate.
+        errors.append(f"duplicate major_lines entries: {', '.join(f'v{m}' for m in dupe_majors)}")
 
     versions = [r.version for r in std.releases]
     dupes = {v for v in versions if versions.count(v) > 1}
