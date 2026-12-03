@@ -192,6 +192,17 @@ def test_pages_resolve_without_redirecting(client, path):
     assert "location" not in resp.headers
 
 
+def test_a_schema_carries_no_charset_of_ours(client):
+    """Under RFC 7303 a charset on the header overrides the XML declaration, so labelling a
+    schema utf-8 would make a conforming client misread any schema that is not."""
+    resp = client.get("/demo/v1.0.0/demo.xsd")
+    assert resp.headers["content-type"] == "application/xml", resp.headers["content-type"]
+
+
+def test_pages_cairn_writes_still_declare_utf8(client):
+    assert "charset=utf-8" in client.get("/demo/v1", headers={"Accept": "text/html"}).headers["content-type"]
+
+
 def test_replicated_artifacts_are_immutable(client):
     """Write-once bytes at a version URL can be cached forever - that is the whole point."""
     resp = client.get("/demo/v1.0.0/demo.xsd")
