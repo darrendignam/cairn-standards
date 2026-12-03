@@ -140,8 +140,12 @@ Each artifact is one file to replicate and serve.
   from: repo               # where it comes from
   path: xml-schemas/eaf/eaf.xsd
   title: "EAC-F 1 W3C XML Schema"     # optional, shown on the page
-  media_type: application/xml         # optional, overrides the extension
 ```
+
+The media type comes from the file extension (`.xsd`, `.sch`, `.rng`, `.nvdl` and `.xml` are
+`application/xml`), and it is the same in provenance, the catalog and the HTTP response. There is
+no per-artifact override: a new file type is a code change to `util._EXT_MEDIA_TYPES` and
+`deploy/mime.types`, which a contract test keeps in agreement.
 
 `role` drives the RDDL nature on the namespace document and the grouping on the landing page.
 Valid values: `schema`, `relaxng`, `nvdl`, `schematron`, `taglibrary-html`, `taglibrary-pdf`,
@@ -203,9 +207,9 @@ Four things need changing, and they are small:
    is normally split into modules and entity files that it pulls in by relative reference, so
    serving the DTD without them publishes a document that cannot be resolved. The registered
    media type is `application/xml-dtd` (RFC 3023).
-2. `deploy/nginx.conf`'s `types` block maps `xsd rng nvdl sch` and needs the same extensions,
-   or nginx answers with `default_type` regardless of what the manifest says. Add them to
-   `gzip_types` as well; DTDs are text and compress well.
+2. `deploy/mime.types` needs the same extensions, or nginx answers with `default_type` while
+   provenance records `application/xml-dtd`; the contract test fails until the two agree. Add
+   the type to `gzip_types` in `deploy/nginx.conf` as well; DTDs are text and compress well.
 3. `schemas/standard.schema.json`'s `role` enum has no `dtd`, so a DTD has to be declared as
    `other` today. That is what drives the RDDL nature and the grouping on the release page.
 4. `render.RDDL_NATURE` and `RDDL_PURPOSE` need a `dtd` entry. Without one it falls back to

@@ -25,7 +25,7 @@ import pytest
 
 from cairn.manifest import Lifecycle, Artifact, MajorLine, Release, RuleSet, Source, Standard, Steward
 from cairn.nginx import render_routes
-from cairn.util import SITE_LOCK_NAME, TEMP_PREFIX
+from cairn.util import _EXT_MEDIA_TYPES, SITE_LOCK_NAME, TEMP_PREFIX
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 NGINX_IMAGE = "nginx:1.27-alpine"
@@ -127,6 +127,11 @@ def _write_site(root: Path) -> None:
     (release / f"{TEMP_PREFIX}leftover").write_text("partial", encoding="utf-8")
     (root / SITE_LOCK_NAME).write_text("", encoding="utf-8")
 
+    probes = root / "types"
+    probes.mkdir()
+    for ext in _EXT_MEDIA_TYPES:
+        (probes / f"probe{ext}").write_text("x", encoding="utf-8")
+
 
 @pytest.fixture(scope="module")
 def base_url(tmp_path_factory) -> str:
@@ -146,6 +151,7 @@ def base_url(tmp_path_factory) -> str:
             "-v", f"{site}:/usr/share/nginx/html:ro",
             "-v", f"{conf}:/etc/nginx/cairn:ro",
             "-v", f"{REPO_ROOT / 'deploy' / 'nginx.conf'}:/etc/nginx/nginx.conf:ro",
+            "-v", f"{REPO_ROOT / 'deploy' / 'mime.types'}:/etc/nginx/mime.types:ro",
             NGINX_IMAGE,
         ],
         capture_output=True,
@@ -190,6 +196,29 @@ def test_pages_resolve_without_redirecting(client, path):
     resp = client.get(path)
     assert resp.status_code == 200, f"{path} answered {resp.status_code} -> {resp.headers.get('location')}"
     assert "location" not in resp.headers
+
+
+@pytest.mark.parametrize("ext", sorted(_EXT_MEDIA_TYPES))
+def test_every_recorded_media_type_is_the_one_served(client, ext):
+    """provenance.json, catalog.json and every page state a file's media type from
+    _EXT_MEDIA_TYPES, and nginx serves it from deploy/mime.types. Nothing tied the two together:
+    `.xml` was recorded as application/xml and served as text/xml."""
+    served = client.get(f"/types/probe{ext}").headers["content-type"].split(";")[0]
+    assert served == _EXT_MEDIA_TYPES[ext], f"{ext}: recorded {_EXT_MEDIA_TYPES[ext]}, served {served}"
+
+
+def test_the_mime_table_loads_without_warnings():
+    """Redefining an extension in a second `types` block warns on every config test, which is
+    why Cairn owns its table rather than extending nginx's."""
+    checked = subprocess.run(
+        ["docker", "run", "--rm", "--entrypoint", "nginx",
+         "-v", f"{REPO_ROOT / 'deploy' / 'nginx.conf'}:/etc/nginx/nginx.conf:ro",
+         "-v", f"{REPO_ROOT / 'deploy' / 'mime.types'}:/etc/nginx/mime.types:ro",
+         NGINX_IMAGE, "-t"],
+        capture_output=True, text=True,
+    )
+    assert checked.returncode == 0, checked.stderr
+    assert "[warn]" not in checked.stderr, checked.stderr
 
 
 def test_a_schema_carries_no_charset_of_ours(client):

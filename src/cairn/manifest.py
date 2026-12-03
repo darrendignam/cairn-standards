@@ -61,11 +61,10 @@ class Artifact:
     asset: str | None = None
     release_tag: str | None = None
     url: str | None = None
-    media_type: str | None = None
     title: str | None = None
 
     def content_type(self) -> str:
-        return media_type_for(self.name, self.media_type)
+        return media_type_for(self.name)
 
 
 @dataclass(kw_only=True)
@@ -477,7 +476,6 @@ def _artifacts(block: dict[str, Any]) -> list[Artifact]:
             asset=a.get("asset"),
             release_tag=a.get("release_tag"),
             url=a.get("url"),
-            media_type=a.get("media_type"),
             title=a.get("title"),
         )
         for a in block["artifacts"]
