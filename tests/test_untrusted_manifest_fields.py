@@ -77,6 +77,28 @@ def test_a_url_that_is_not_http_or_https_is_refused(tmp_path, place, url):
 
 
 @pytest.mark.parametrize("place", PLACES)
+@pytest.mark.parametrize("url", BAD_SCHEMES)
+def test_a_url_that_is_not_http_or_https_is_refused_by_the_code_too(tmp_path, place, url):
+    """The schema is the pull request's own on a pull request, and the base branch's Cairn read
+    it from there, so a pull request could delete `web_url` and link `javascript:` from a page in
+    the same change. The scheme is enforced in code as well; the schema here enforces nothing."""
+    root = workspace(tmp_path / "ws", {"demo": PLACES[place](url)})
+    (root / "schemas" / "standard.schema.json").write_text('{"type": "object"}', encoding="utf-8")
+    with pytest.raises(ManifestError, match="is not an absolute http:// or https:// URL") as caught:
+        load_all(root)
+    print(f"{place} = {url!r} refused with:\n{caught.value}")
+
+
+@pytest.mark.parametrize("place", PLACES)
+def test_a_url_with_a_trailing_newline_is_refused(tmp_path, place):
+    """The schema's `$` matches before a final newline, so its http(s) pattern accepted one."""
+    body = PLACES[place]("https://example.org/a\\n")
+    with pytest.raises(ManifestError, match="is not an absolute http:// or https:// URL") as caught:
+        _load(tmp_path, body)
+    print(f"{place} refused with:\n{caught.value}")
+
+
+@pytest.mark.parametrize("place", PLACES)
 @pytest.mark.parametrize("url", GOOD_URLS)
 def test_http_and_https_urls_are_accepted(tmp_path, place, url):
     standards, _ = _load(tmp_path, PLACES[place](url))

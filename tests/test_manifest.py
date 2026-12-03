@@ -496,3 +496,84 @@ def test_a_media_type_override_is_refused(tmp_path):
     with pytest.raises(ManifestError, match="media_type") as caught:
         load_all(_workspace(tmp_path, "ws", broken))
     print(caught.value)
+
+
+# --- the schema on a pull request is the pull request's own ---------------------------------------
+
+# Accepts any mapping. It is what a pull request that deleted every rule from
+# schemas/standard.schema.json would bring with it, and the base branch's Cairn reads the schema
+# from the pull request's checkout.
+RULELESS_SCHEMA = '{"type": "object"}'
+
+PUBLISHED_RULES = RULES_REVISION.replace("lifecycle: draft\n    ref: main\n", "lifecycle: published\n    ref: rules-1\n")
+
+# name: (folder, manifest, what the code says). Each manifest is one the shipped schema refuses, or
+# one it lets through by accident; every message is one only _semantic_checks produces.
+SCHEMA_ONLY_RULES = {
+    "published release without a ref": ("demo", VALID.replace("    ref: v1.0.0\n", ""), "has no ref of its own"),
+    "published rules revision without a ref": (
+        "demo", VALID + PUBLISHED_RULES.replace("    ref: rules-1\n", ""), "has no ref of its own",
+    ),
+    "id with capitals": ("Demo", VALID.replace("id: demo", "id: Demo"), "lowercase ASCII letters"),
+    "id with an underscore": ("de_mo", VALID.replace("id: demo", "id: de_mo"), "lowercase ASCII letters"),
+    "one-letter id": ("d", VALID.replace("id: demo", "id: d"), "lowercase ASCII letters"),
+    "version with a suffix": (
+        "demo",
+        VALID.replace("version: 1.0.0", "version: 1.0.0-rc1").replace("latest: 1.0.0", "latest: 1.0.0-rc1"),
+        "is not a version of the form X.Y.Z",
+    ),
+    "revision named latest": (
+        "demo", VALID + RULES_REVISION.replace('revision: "2026-07"', "revision: latest"), "is not a calendar date",
+    ),
+    "major line as a decimal": ("demo", VALID.replace("major: 1,", "major: 1.0,"), "is not a whole number"),
+    "applies_to as a bool": (
+        "demo", VALID + RULES_REVISION.replace("applies_to: 1", "applies_to: true"), "is not a whole number",
+    ),
+    "repo that leaves github.io": (
+        "demo", VALID.replace("repo: owner/repo,", 'repo: "evil.example#/x",'), "another host",
+    ),
+    "javascript homepage": (
+        "demo",
+        VALID.replace("steward: { org: Someone }", 'steward: { org: Someone, homepage: "javascript:alert(1)" }'),
+        "is not an absolute http",
+    ),
+    "file url artifact": (
+        "demo",
+        VALID.replace("from: repo, path: demo.xsd }", 'from: url, url: "file:///etc/passwd" }'),
+        "is not an absolute http",
+    ),
+    "artifact name that walks out": ("demo", VALID.replace("name: demo.xsd", 'name: "../demo.xsd"'), "bare filename"),
+}
+
+
+@pytest.mark.parametrize("case", SCHEMA_ONLY_RULES)
+def test_a_rule_the_gate_relies_on_holds_with_the_schema_emptied(tmp_path, case):
+    """The base branch's Cairn ran its own code over the pull request's checkout, schema
+    included, so a rule that lived only in the schema was the pull request's to delete. One
+    publishing a release with no `ref` was refused against the base schema and passed once it
+    also removed the if/then. Every rule that decides freezing, routing or safety is enforced
+    in code now; this holds each one with a schema that enforces nothing at all."""
+    folder, body, refusal = SCHEMA_ONLY_RULES[case]
+    root = workspace(tmp_path / "ws", {folder: body})
+    (root / "schemas" / "standard.schema.json").write_text(RULELESS_SCHEMA, encoding="utf-8")
+    with pytest.raises(ManifestError, match=refusal) as caught:
+        load_all(root)
+    print(f"{case}:\n{caught.value}")
+    assert "consistency checks failed" in str(caught.value), "refused by the schema, not the code"
+
+
+def test_the_ruleless_schema_lets_a_valid_manifest_through(tmp_path):
+    """Without this, every case above could pass because the emptied schema broke loading."""
+    root = workspace(tmp_path / "ws", {"demo": VALID + PUBLISHED_RULES})
+    (root / "schemas" / "standard.schema.json").write_text(RULELESS_SCHEMA, encoding="utf-8")
+    assert [s.id for s in load_all(root)] == ["demo"]
+
+
+def test_a_major_line_written_as_a_decimal_is_refused(tmp_path):
+    """JSON Schema counts `1.0` as an integer, so the shipped schema accepts it, and Python
+    compares it equal to 1, so every cross-reference agreed. The routes were then generated for
+    `/demo/v1.0`, and `/demo/v1`, the namespace URI every instance document declares, went
+    unrouted."""
+    with pytest.raises(ManifestError, match="is not a whole number") as caught:
+        load_all(_workspace(tmp_path, "ws", VALID.replace("major: 1,", "major: 1.0,")))
+    print(caught.value)

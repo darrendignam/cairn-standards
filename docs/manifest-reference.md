@@ -279,11 +279,13 @@ reliable and raises the rate limit, but it is not required.
 
 ## What validation checks
 
-`cairn validate` runs the JSON Schema first, then consistency checks the schema cannot express.
-The schema step also enforces formats: `released` must be a calendar date (`YYYY-MM-DD`), and
-every URL a page links to or Cairn downloads (`links[].url`, `steward.homepage`,
-`steward.github`, an artifact's `url`) must be an absolute `http://` or `https://` URL.
-A manifest can be perfectly schema-valid and still fail these:
+`cairn validate` runs the JSON Schema first, then checks of its own. The schema describes the
+shape of a manifest, and it is what your editor validates against. The checks in code are the
+gate. Every rule that decides what is frozen, how a URL is routed, or what a page links to or
+Cairn downloads is enforced in code, even where the schema states it too: on a pull request the
+schema in use is the pull request's own, and its patterns let a trailing newline and non-ASCII
+digits through. The schema step also enforces formats: `released` must be a calendar date
+(`YYYY-MM-DD`). A manifest can be perfectly schema-valid and still fail these:
 
 - nothing under `standards/` is a symbolic link: not `standard.yaml`, not a file in
   `content/`, not a folder. Git keeps a link as a link, and Cairn would read whatever it points
@@ -295,6 +297,12 @@ A manifest can be perfectly schema-valid and still fail these:
 - every version (`version`, `latest`, `tested_against`, `minimum_version`) is exactly `X.Y.Z`
   in ASCII digits. The schema's pattern lets a trailing newline through, which would break the
   generated nginx routes, and Python reads its `\d` as any Unicode digit
+- every `major_lines[].major` and every rules revision's `applies_to` is a whole number written
+  without a decimal point. JSON Schema counts `1.0` as an integer, and it would be routed as
+  `/<id>/v1.0` instead of `/<id>/v1`
+- a *published* release or rules revision has a `ref` of its own
+- every URL a page links to or Cairn downloads (`links[].url`, `steward.homepage`,
+  `steward.github`, an artifact's `url`) is an absolute `http://` or `https://` URL
 - no duplicate release versions, and no major line listed twice
 - every `major_lines[].latest` names a release that exists, is in that major line, and is served
 - every release's major has a `major_lines` entry

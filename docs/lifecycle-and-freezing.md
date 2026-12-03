@@ -71,7 +71,7 @@ listed. Withdrawing is what you do when an upstream tag has moved or gone.
   served, behaviourally identical to `stable`, so an author writing it to mean "still moving"
   got a publication the syncer refused to update. Freezing is `lifecycle` now.
 - **A published publication must pin its own `ref`, and it should be a tag or a commit SHA.**
-  The schema requires the field. It cannot check what the value points at, because a tag and a
+  Validation requires the field. It cannot check what the value points at, because a tag and a
   branch are indistinguishable as strings. Pinning a tag is what makes a publication rebuildable
   from the manifest alone if its directory is ever lost. Pin a branch and that property is
   gone: a restored volume republishes branch-tip bytes under a write-once URL and records them
@@ -95,6 +95,13 @@ against the branch you are merging into and refuses any edit that would break a 
 This is where a violation should be caught, because the person who can fix it is looking at it.
 CI runs it twice: once with the pull request's own Cairn, and once with the base branch's,
 installed separately, so a pull request that also edits the check cannot pass itself.
+
+Both read the manifest schema from the pull request's checkout, deliberately, so that one change
+can add a manifest field and use it. That does not let a pull request relax a rule by editing
+the schema: the schema only describes shape, and every rule that decides freezing, routing or
+safety (a published publication's own `ref`, the id, versions and revision labels, major line
+numbers, repo names, artifact names, link schemes) is enforced again in the base branch's code.
+See [What validation checks](manifest-reference.md#what-validation-checks).
 
 ```bash
 git worktree add /tmp/baseline origin/main

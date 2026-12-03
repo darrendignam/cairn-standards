@@ -426,6 +426,19 @@ class Standard:
 
 
 def _validator(root: Path) -> Draft202012Validator:
+    """The JSON Schema validator of the workspace at *root*, read from that workspace.
+
+    The schema describes a manifest's shape, for editors and for this first pass. It is not what
+    keeps a published URL safe. On a pull request CI runs the base branch's Cairn as well as the
+    pull request's, and both read the schema from the checkout under test, which is the pull
+    request's own. That is deliberate: one change may add a field and use it, which is how
+    `kind` landed, and a schema packaged with the base's Cairn would refuse every such change.
+
+    It is only sound because every rule that decides freezing, routing or safety is enforced
+    again in code, which the base branch's copy runs whatever schema the pull request brings:
+    see `_semantic_checks`. Before that, a pull request that deleted the if/then requiring a
+    published release's `ref` published one without it and passed both write-once steps.
+    """
     path = schema_path(root)
     # find_root falls back to whatever it was given when it finds no marker, so a mistyped
     # path arrives here intact and would otherwise surface as a bare FileNotFoundError
@@ -440,7 +453,7 @@ def _validator(root: Path) -> Draft202012Validator:
     except (OSError, DecodeError, json.JSONDecodeError) as exc:
         raise ManifestError(f"{path}: cannot be read as the manifest schema: {exc}") from exc
     # Formats are annotations unless a checker is given, so `released: "not a date"` passed.
-    # `uri` needs a third-party parser to be checked; the schema's http(s) pattern covers it.
+    # `uri` needs a third-party parser to be checked; `_link_checks` covers the part that matters.
     return Draft202012Validator(schema, format_checker=Draft202012Validator.FORMAT_CHECKER)
 
 
@@ -592,6 +605,71 @@ def _locator_checks(std: Standard) -> list[str]:
     return errors
 
 
+def _pinning_checks(std: Standard) -> list[str]:
+    """A published release or rules revision names its own `ref`.
+
+    Without one it inherits `source.ref`, normally a branch: the bytes frozen are whatever the
+    branch held on the publishing cycle, every verify pass afterwards reports them changed as
+    the branch moves, and a lost directory can only be rebuilt from wherever the branch is now.
+    The schema states this as an if/then, but on a pull request the schema in use is the pull
+    request's own, so deleting that rule from it published a release with no ref through both
+    write-once steps.
+    """
+    return [
+        f"{pub.noun} {pub.slug} is published but has no ref of its own; pin it to the tag or "
+        f"commit it is published from"
+        for pub in std.publications()
+        if pub.ever_published and not pub.ref
+    ]
+
+
+def _major_number_checks(std: Standard) -> list[str]:
+    """Every major line number is a whole number of 0 or more, written as one.
+
+    The schema says `integer`, which JSON Schema satisfies with `1.0`: a number with no
+    fractional part counts. Python compares 1.0 equal to 1, so every cross-reference agreed, and
+    the routes were written for `/<id>/v1.0` while `/<id>/v1`, the namespace URI, went unrouted.
+    A bool slips past the same comparisons (`True == 1`) and renders as `vTrue`. Both numbers
+    become path segments, of the namespace URL and of every rules revision's directory.
+    """
+    numbers = [(f"major_lines: major {ml.major!r}", ml.major) for ml in std.major_lines]
+    numbers += [
+        (f"rules revision {rules.revision}: applies_to {rules.applies_to!r}", rules.applies_to)
+        for rules in std.rules
+    ]
+    return [
+        f"{where} is not a whole number of 0 or more (write it without a decimal point)"
+        for where, value in numbers
+        if type(value) is not int or value < 0
+    ]
+
+
+# The schema's web_url, anchored so that a trailing newline is not let through. Every one of these
+# becomes an href on a page or a URL the syncer downloads, and the scheme is the property that
+# matters: `javascript:` in a homepage is script running on the standard's page.
+_WEB_URL = re.compile(r"\Ahttps?://[^\s]+\Z")
+
+
+def _link_checks(std: Standard) -> list[str]:
+    """Every URL a page links to or the syncer fetches is an absolute http(s) URL.
+
+    The schema says so as well, which is enough for an editor and not for the gate: on a pull
+    request the schema in use is the pull request's own.
+    """
+    urls = [("steward.homepage", std.steward.homepage), ("steward.github", std.steward.github)]
+    urls += [(f"links: {link.label!r}", link.url) for link in std.links]
+    urls += [
+        (f"{pub.noun} {pub.slug} artifact '{art.name}': url", art.url)
+        for pub in std.publications()
+        for art in pub.artifacts
+    ]
+    return [
+        f"{where} {url!r} is not an absolute http:// or https:// URL"
+        for where, url in urls
+        if url is not None and not (isinstance(url, str) and _WEB_URL.match(url))
+    ]
+
+
 def _rules_checks(std: Standard) -> list[str]:
     """Consistency the schema cannot express, for the rules line only.
 
@@ -688,6 +766,17 @@ def _version_fields(std: Standard) -> list[tuple[str, str]]:
 
 
 def _semantic_checks(std: Standard, manifest_file: Path) -> list[str]:
+    """Everything validation refuses beyond the schema's shape. This, not the schema, is the gate.
+
+    Some of these the schema cannot express at all: cross-references, duplicates, real calendar
+    dates. The rest restate a schema rule in code, for two reasons. The schema in use on a pull
+    request is the pull request's own (see `_validator`). And its patterns are ECMA-262 run
+    through Python's `re.search`, where `$` matches before a trailing newline and `\\d` is any
+    Unicode digit. Every rule that decides freezing, routing or safety is restated: the id, the
+    versions and revision labels, a published unit's own ref, the major line numbers, repo
+    names, artifact names, and link schemes. Rules that only describe shape are not, so that a
+    pull request may still add a field, a source type or a role and use it in one change.
+    """
     errors: list[str] = []
     # Checked here as well as in the schema, like the versions below: the id is written into
     # every nginx location for this standard, and the schema's `$` lets a trailing newline
@@ -733,6 +822,9 @@ def _semantic_checks(std: Standard, manifest_file: Path) -> list[str]:
             errors.append(f"release major {major} has no major_lines entry")
 
     errors.extend(_rules_checks(std))
+    errors.extend(_pinning_checks(std))
+    errors.extend(_major_number_checks(std))
+    errors.extend(_link_checks(std))
     errors.extend(_locator_checks(std))
     errors.extend(_kind_checks(std))
 
