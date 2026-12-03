@@ -205,9 +205,13 @@ def test_the_catalog_and_the_routes_agree_on_which_publications_are_drafts(tmp_p
 
     The routes are the behaviour: they mark a served draft so it is never cached as immutable.
     Every catalog entry has to say `draft` and served exactly where the routes do that.
+
+    The routes are rendered from the manifests alone, as the catalog is. Given the document
+    root they also short-cache a published unit whose bytes no sync has frozen yet, and this
+    site was never synced, so every published unit would be marked too.
     """
-    standards, root, entry = _built(tmp_path, EVERY_STATE)
-    draft_routes = _DRAFT_ROUTE.findall(render_routes(standards, site_dir(root)))
+    standards, _, entry = _built(tmp_path, EVERY_STATE)
+    draft_routes = _DRAFT_ROUTE.findall(render_routes(standards))
     print("draft routes:", draft_routes)
     assert len(draft_routes) == 2, "expected one draft route per track; the comparison would be vacuous"
 
