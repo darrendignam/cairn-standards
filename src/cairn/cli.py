@@ -185,7 +185,7 @@ def cmd_sync(args, standards=None) -> int:
         )
     if stats.recovered:
         print(
-            f"\n{Marker.INTEGRITY_CHECK_FAILED}: {stats.recovered} release(s) had unreadable provenance and were\n"
+            f"\n{Marker.INTEGRITY_CHECK_FAILED}: {stats.recovered} publication(s) had unreadable provenance and were\n"
             f"  rebuilt from upstream. Only drafts are rebuilt this way, so no published URL was\n"
             f"  affected, but that metadata was damaged on the volume.",
             file=sys.stderr,
@@ -203,9 +203,9 @@ def cmd_sync(args, standards=None) -> int:
     # promoted nothing this cycle needs to know the volume lost a release.
     if stats.published:
         print(
-            f"\n{Marker.VERSION_PUBLISHED}: {stats.published} release(s) published bytes for the first\n"
+            f"\n{Marker.VERSION_PUBLISHED}: {stats.published} publication(s) published bytes for the first\n"
             f"  time this cycle, so the write-once checks did not apply to them. If you promoted\n"
-            f"  nothing, the release directory was lost and has been rebuilt from its pinned ref.",
+            f"  nothing, the directory was lost and has been rebuilt from its pinned ref.",
             file=sys.stderr,
         )
     if stats.unreadable:
