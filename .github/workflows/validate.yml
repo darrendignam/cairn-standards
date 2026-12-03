@@ -5,6 +5,11 @@ on:
   push:
     branches: [main]
 
+# Nothing here writes to the repository. The dry-run sync sends this token to GitHub's API and
+# raw hosts, so it carries no more than reading needs.
+permissions:
+  contents: read
+
 jobs:
   validate:
     runs-on: ubuntu-latest
