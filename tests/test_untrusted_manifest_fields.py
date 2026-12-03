@@ -15,6 +15,7 @@ from fakes import MANIFEST, workspace
 from cairn.config import site_dir
 from cairn.manifest import ManifestError, load_all
 from cairn.render import render_site
+from cairn.util import is_safe_artifact_name
 
 BAD_SCHEMES = [
     "javascript:alert(document.domain)",
@@ -145,3 +146,29 @@ def test_ordinary_refs_and_paths_are_accepted(tmp_path, ref, path):
     body = MANIFEST.replace("ref: v1.0.0", f"ref: {ref}").replace("path: demo.xsd }", f"path: {path} }}")
     standards, _ = _load(tmp_path, body)
     assert standards[0].releases[0].artifacts[0].path == path
+
+
+# --- artifact names ----------------------------------------------------------------------------
+
+@pytest.mark.parametrize("name", ["eac.xsd", "EAD_v4-final.rng", "_draft.sch", "schema.1.2.xsd", "-x"])
+def test_a_bare_filename_is_a_safe_artifact_name(name):
+    assert is_safe_artifact_name(name)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "",               # joins to the unit's directory itself
+        ".hidden",        # nginx answers 404 for any dot segment, and the temp reaper globs dots
+        "../escape.xsd",  # joined onto the unit's directory, then written and unlinked
+        "dir/file.xsd",
+        "a b.xsd",
+        "eac.xsd\n",      # `$` in a pattern matches before a trailing newline; `\Z` does not
+        "eacé.xsd",
+    ],
+    ids=repr,
+)
+def test_anything_else_is_refused_as_an_artifact_name(name):
+    """One predicate for the manifest gate and the provenance shape check, so the two cannot
+    disagree about what may be joined onto a publication's directory."""
+    assert not is_safe_artifact_name(name)

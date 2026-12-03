@@ -208,6 +208,11 @@ def sha256_hex(data: bytes) -> str:
 # under a URL that can never resolve.
 _SAFE_ARTIFACT_NAME = re.compile(r"\A[A-Za-z0-9_-][A-Za-z0-9._-]*\Z")
 
+
+def is_safe_artifact_name(name: str) -> bool:
+    """Whether *name* is a bare filename an artifact may be published under."""
+    return _SAFE_ARTIFACT_NAME.match(name) is not None
+
 # A rules revision label is a dated `YYYY-MM` or `YYYY-MM-DD`, and it is checked here for the
 # same two reasons the artifact name above is. It becomes a path segment that is joined onto
 # the document root and handed to mkdir(), so `..` in it escapes the tree; and the schema's
@@ -265,7 +270,7 @@ def is_provenance_record_set(data: object) -> bool:
         and all(
             isinstance(a, dict)
             and isinstance(a.get("name"), str)
-            and _SAFE_ARTIFACT_NAME.match(a["name"]) is not None
+            and is_safe_artifact_name(a["name"])
             for a in data["artifacts"]
         )
     )
