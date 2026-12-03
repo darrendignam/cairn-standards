@@ -29,7 +29,8 @@ based_on: "International Standard for Describing Functions (ISDF), 2007"   # opt
 
 `id` is the URL segment: `standards.openpreservation.org/<id>`. It must match the folder name,
 and it must **not** encode the responsible organisation. Organisations change; the identifier
-should not. `assets` and `healthz` are taken by the site itself and cannot be used.
+should not. It is 2 to 40 lowercase ASCII letters, digits and hyphens, with a letter or digit at
+each end. `assets` and `healthz` are taken by the site itself and cannot be used.
 
 ## Kind
 
@@ -287,7 +288,9 @@ A manifest can be perfectly schema-valid and still fail these:
   `content/`, not a folder. Git keeps a link as a link, and Cairn would read whatever it points
   at and could publish it. This is checked before any manifest is read, and CI asks git the
   same question
-- `id` matches the folder name, and is not `assets` or `healthz`
+- `id` matches the folder name, is not `assets` or `healthz`, and fits the id pattern exactly.
+  The schema's pattern lets a trailing newline through, and the id is written into every nginx
+  route for the standard
 - every version (`version`, `latest`, `tested_against`, `minimum_version`) is exactly `X.Y.Z`.
   The schema's pattern lets a trailing newline through, which would break the generated nginx
   routes

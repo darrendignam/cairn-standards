@@ -17,10 +17,16 @@ from pathlib import Path
 
 from .config import ASSETS_DIRNAME, PROVENANCE_NAME, RULES_SEGMENT
 from .manifest import Lifecycle, Publication, Standard
-from .util import DecodeError, is_dated_revision, is_provenance_record_set, is_semver, read_text
+from .util import (
+    DecodeError,
+    is_dated_revision,
+    is_provenance_record_set,
+    is_semver,
+    is_standard_id,
+    read_text,
+)
 
 # Strict, because a directory name read from disk becomes part of an nginx location pattern.
-_STANDARD_ID = re.compile(r"\A[a-z0-9]([a-z0-9-]*[a-z0-9])?\Z")
 _MAJOR_DIR = re.compile(r"\Av[0-9]+\Z")
 
 
@@ -114,7 +120,7 @@ def removed_from_manifest(standards: list[Standard], site: Path) -> list[Removed
     removed: list[Removed] = []
     for standard_dir in sorted(site.iterdir()):
         name = standard_dir.name
-        if not standard_dir.is_dir() or name == ASSETS_DIRNAME or not _STANDARD_ID.match(name):
+        if not standard_dir.is_dir() or name == ASSETS_DIRNAME or not is_standard_id(name):
             continue
         units = list(_publication_dirs(standard_dir))
         std = by_id.get(name)

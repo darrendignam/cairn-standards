@@ -20,6 +20,7 @@ from .util import (
     is_dated_revision,
     is_safe_artifact_name,
     is_semver,
+    is_standard_id,
     media_type_for,
     read_text,
     semver_key,
@@ -669,6 +670,13 @@ def _version_fields(std: Standard) -> list[tuple[str, str]]:
 
 def _semantic_checks(std: Standard, manifest_file: Path) -> list[str]:
     errors: list[str] = []
+    # Checked here as well as in the schema, like the versions below: the id is written into
+    # every nginx location for this standard, and the schema's `$` lets a trailing newline
+    # through. Matching the folder name is no defence, because a folder can be named that too.
+    if not is_standard_id(std.id):
+        errors.append(
+            f"id {std.id!r} is not 2 to 40 lowercase ASCII letters, digits and inner hyphens"
+        )
     if std.directory and std.id != std.directory.name:
         errors.append(f"id '{std.id}' does not match folder name '{std.directory.name}'")
     if std.id in RESERVED_IDS:

@@ -15,7 +15,7 @@ from cairn.manifest import (
     load_all,
     load_standard,
 )
-from cairn.util import media_type_for, semver_key
+from cairn.util import is_standard_id, media_type_for, semver_key
 
 ROOT = find_root(Path(__file__).resolve().parent)
 
@@ -384,6 +384,46 @@ def test_an_id_the_site_already_uses_is_refused(tmp_path, reserved):
     with pytest.raises(ManifestError, match=f"id '{reserved}' is reserved") as caught:
         load_all(root)
     print(caught.value)
+
+
+def test_load_standard_refuses_an_id_with_a_trailing_newline(tmp_path):
+    """The schema's `$` matches before a final newline, so `id: "ab\\n"` in a folder of the same
+    name validated: the folder check agreed, and nothing else looked at the id. It is written into
+    every nginx location for the standard, so the routes split across lines, `nginx -t` refused
+    the file, and routing froze for the whole registry. Only the strict re-check refuses it."""
+    root = workspace(tmp_path / "ws", {"ab\n": VALID.replace("id: demo", 'id: "ab\\n"')})
+    with pytest.raises(ManifestError, match="lowercase ASCII letters") as caught:
+        load_standard(root / "standards" / "ab\n", root=root)
+    print(caught.value)
+
+
+@pytest.mark.parametrize("value", ["ab", "eaf", "charm", "a-b", "x1", "0a", "a" * 40])
+def test_an_ordinary_standard_id_is_accepted(value):
+    assert is_standard_id(value)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "",
+        "a",              # the schema's minLength
+        "a" * 41,         # and its maxLength
+        "ab\n",           # `$` matches before a trailing newline; `\Z` does not
+        "-ab",
+        "ab-",
+        "Ab",
+        "a_b",
+        "a b",
+        "a/b",
+        "ëad",
+        "ｅａｄ",          # fullwidth letters
+    ],
+    ids=repr,
+)
+def test_anything_else_is_refused_as_a_standard_id(value):
+    """One predicate for the manifest gate and the document-root scan, so a folder the scan would
+    route as a dropped standard is exactly a folder a manifest could have created."""
+    assert not is_standard_id(value)
 
 
 def test_every_exact_top_level_nginx_location_is_a_reserved_id():
