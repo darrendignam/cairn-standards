@@ -21,6 +21,16 @@ updates:
     commit-message:
       prefix: chore
       include: scope
+    # Moving to a new Python or nginx line is a decision, not an update. Python: the dependency
+    # locks are compiled for the image's Python, so a new minor needs a relock (CONTRIBUTING.md)
+    # and tests/test_supply_chain.py refuses the image until then. nginx: odd minors are its
+    # mainline and even ones its stable line, which Dependabot cannot tell apart, so the next
+    # stable line is taken by hand. Updates within a line still arrive.
+    ignore:
+      - dependency-name: python
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: nginx
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
 
   - package-ecosystem: docker-compose
     directory: /deploy
