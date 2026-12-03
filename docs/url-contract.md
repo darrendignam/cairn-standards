@@ -31,11 +31,12 @@ For a standard `eaf`, major line `v1`, latest release `v1.0.0`, rules revision `
 Every response carries `Access-Control-Allow-Origin: *` and `X-Content-Type-Options: nosniff`.
 `OPTIONS` short-circuits to `204`. Schema serialisations are served as `application/xml`.
 
-Every response also carries `Content-Security-Policy: default-src 'self'; script-src 'none';
-base-uri 'none'; form-action 'none'; frame-ancestors 'none'`. No page runs script, and none can
-be framed by another site. That covers replicated files as well as Cairn's own pages: an HTML or
-SVG file published as an artifact is served without script, and with no inline styles or
-off-site resources.
+Every response except a PDF also carries `Content-Security-Policy: default-src 'self';
+script-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`. No page runs
+script, and none can be framed by another site. That covers replicated files as well as Cairn's
+own pages: an HTML or SVG file published as an artifact is served without script, and with no
+inline styles or off-site resources. A PDF is left without the policy, so that browsers' PDF
+viewers work and other sites can embed it.
 
 ## Two kinds of URL, and the difference matters
 

@@ -381,7 +381,7 @@ def test_schemas_are_readable_cross_origin(client):
     [
         ("/", 200), ("/demo", 200), ("/demo/v1", 200), ("/demo/v1.0.0", 200), ("/demo/v1.1.0", 200),
         ("/demo/v1/schematron/2026-07", 200), ("/demo/v1.0.0/demo.xsd", 200),
-        ("/model/v1.0.0/model-guide.pdf", 200), ("/demo/v1/demo.xsd", 303),
+        ("/model/v1.0.0/model-template.xlsm", 200), ("/demo/v1/demo.xsd", 303),
         ("/demo/v1/schematron/2026-09", 410), ("/demo/v9.9.9", 404),
     ],
 )
@@ -396,6 +396,15 @@ def test_every_response_carries_the_content_security_policy(client, path, status
     assert resp.headers.get("content-security-policy") == (
         "default-src 'self'; script-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
     )
+
+
+def test_a_pdf_is_served_without_the_content_security_policy(client):
+    """A PDF runs no script on this origin, and the policy would govern the code a browser's
+    own PDF viewer loads into the page, and stop any other site embedding the PDF."""
+    resp = client.get("/model/v1.0.0/model-guide.pdf")
+    assert resp.status_code == 200
+    assert "content-security-policy" not in resp.headers, resp.headers.get("content-security-policy")
+    assert resp.headers["access-control-allow-origin"] == "*"
 
 
 def test_the_site_lock_is_never_served(client):
