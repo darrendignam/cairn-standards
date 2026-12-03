@@ -137,7 +137,11 @@ Service is restored automatically where it can be.
 
 **`INTEGRITY CHECK FAILED`** - one of: a standard could not be verified; a served file did not
 match its recorded checksum and was rewritten from upstream; a published file had vanished and
-was restored; or a draft's damaged provenance was rebuilt. Where a repair happened the published
+was restored; a draft's damaged provenance was rebuilt; or a withdrawn publication has files on
+the volume but no provenance record. That last one changes nothing (its URLs answer 410) and
+is resolved by setting `served: true`, which restores the record or refuses the files. A
+withdrawn publication with neither files nor a record is normal on any fresh volume or image
+build, and is only logged. Where a repair happened the published
 bytes are correct again and service needs no action - but something wrote to files nothing
 should be writing to, and that is worth understanding before it reaches a file whose upstream is
 gone.

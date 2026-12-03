@@ -309,6 +309,7 @@ class SyncStats:
     repaired: int = 0
     restored: int = 0
     recovered: int = 0
+    withdrawn_unrecorded: int = 0
     unreadable: int = 0
     unreachable: int = 0
     # (standard id, message) for standards that failed. Collected rather than raised so one
@@ -1033,16 +1034,21 @@ def _write_publication_metadata(std: Standard, plan: PublicationPlan, stats: Syn
         # touched, and SHA256SUMS is left alone, because the artifact records are the prior
         # ones carried forward and may predate checksum recording entirely.
         if prior is None:
-            # Nothing to correct and nothing safe to rebuild: corroborating the files would
-            # mean fetching, which is the one thing dormancy forbids, and recording them
-            # unchecked would certify bytes nobody has verified. Re-serving the release ends
-            # dormancy and puts it back on the ordinary published path, which restores or
-            # refuses; until then this is reported rather than repaired.
-            # Not stats.unreadable: that counter is the CLI's source for PERMISSION REPAIR
-            # FAILED, whose runbook entry sends an operator to check volume ownership for a
-            # URL answering 403. No mode is involved here, nothing is unreadable, and these
-            # URLs answer 410. Counted as a damaged record instead, which is what it is.
-            stats.recovered += 1
+            # No record and no files is what every image build, restored volume and first
+            # deploy starts from. The URLs answer 410 and nothing on the volume is damaged, so
+            # it is not counted: counting it exited 3, which fails the image build for good
+            # the moment any release is withdrawn.
+            if not any((plan.vdir / art.name).exists() for art in publication.artifacts):
+                log(f"  [skip] {std.id} {publication.slug}: withdrawn, and not on this volume")
+                return
+            # Files but no record. Nothing to correct and nothing safe to rebuild: corroborating
+            # the files would mean fetching, which is the one thing dormancy forbids, and
+            # recording them unchecked would certify bytes nobody has verified. Re-serving the
+            # release ends dormancy and puts it back on the ordinary published path, which
+            # restores or refuses; until then this is reported rather than repaired.
+            # Its own counter, not `recovered`: nothing was rebuilt, and that counter's
+            # message says something was.
+            stats.withdrawn_unrecorded += 1
             log(
                 f"  [WARN] {std.id} {publication.slug}: no provenance record, and this {publication.noun}\n"
                 f"         is not served, so it cannot be rebuilt without fetching. Set served: true to\n"

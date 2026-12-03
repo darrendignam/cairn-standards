@@ -184,6 +184,13 @@ def cmd_sync(args, standards=None) -> int:
             f"  affected, but that metadata was damaged on the volume.",
             file=sys.stderr,
         )
+    if stats.withdrawn_unrecorded:
+        print(
+            f"\n{Marker.INTEGRITY_CHECK_FAILED}: {stats.withdrawn_unrecorded} withdrawn publication(s) have files on\n"
+            f"  the volume but no provenance record. Their URLs answer 410 and nothing was changed.\n"
+            f"  Setting served: true lets the next cycle restore the record or refuse the files.",
+            file=sys.stderr,
+        )
     # A publication is the one cycle on which a release's write-once guards do not apply.
     # Reported rather than silent because the same line covers a published release whose
     # directory was lost and has just been rebuilt from its pinned ref, and an operator who
@@ -219,7 +226,7 @@ def cmd_sync(args, standards=None) -> int:
     # standard went to `lifecycle: published`, no image could be built again, on every build
     # rather than only the promotion one. It is still reported: the marker reaches the log,
     # which is where an operator who promoted nothing finds out a release directory was lost.
-    if stats.restored or stats.recovered or stats.unreadable:
+    if stats.restored or stats.recovered or stats.withdrawn_unrecorded or stats.unreadable:
         return EXIT_ATTENTION
     return EXIT_OK
 

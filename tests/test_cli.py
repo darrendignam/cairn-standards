@@ -83,6 +83,41 @@ def _publish(root: Path, **kwargs) -> None:
     assert "VERSION PUBLISHED" in err.getvalue(), "a publication must still be reported"
 
 
+def test_the_image_build_survives_a_withdrawn_release(tmp_path, capsys):
+    """The web image runs `cairn validate && cairn all` against an empty document root.
+
+    A withdrawn release has no record and no files there, and that was counted as a damaged
+    record: exit 3, a false INTEGRITY CHECK FAILED, and every image build after the first
+    withdrawal failed.
+    """
+    manifest = MANIFEST.replace("latest: 1.0.0", "latest: 1.1.0") + (
+        "  - version: 1.1.0\n"
+        "    lifecycle: published\n"
+        "    ref: v1.1.0\n"
+        "    artifacts:\n"
+        "      - { name: demo.xsd, role: schema, from: repo, path: demo.xsd }\n"
+    )
+    manifest = manifest.replace("ref: v1.0.0\n", "ref: v1.0.0\n    served: false\n", 1)
+    assert manifest.count("served: false") == 1
+    root = workspace(tmp_path / "ws", {"demo": manifest})
+    requested: list[str] = []
+
+    class RefusesTheWithdrawnRelease(FakeClient):
+        def get(self, url, headers=None):
+            requested.append(url)
+            assert "/v1.0.0/" not in url, f"a withdrawn release reached the network: {url}"
+            return super().get(url, headers)
+
+    with mock.patch.object(sync_module, "http_client", lambda: RefusesTheWithdrawnRelease(UPSTREAM)):
+        rc = main(["all", "--root", str(root)])
+    captured = capsys.readouterr()
+    print(captured.out, captured.err, requested, sep="\n")
+
+    assert rc == EXIT_OK, f"cairn all exited {rc} on an empty root with a withdrawn release"
+    assert "INTEGRITY CHECK FAILED" not in captured.err
+    assert "demo v1.0.0: withdrawn, and not on this volume" in captured.out
+
+
 def _served(root: Path) -> Path:
     return site_dir(root) / "demo" / "v1.0.0" / "demo.xsd"
 

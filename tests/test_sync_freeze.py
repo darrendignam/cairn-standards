@@ -1727,3 +1727,26 @@ def test_dormancy_does_not_depend_on_what_is_already_on_the_volume(tmp_path):
     assert not planned.failures and not probed.failures
     assert planned.fetched == 0, "the sync fetched a release the gate does not check"
     assert not (site_dir(tmp_path) / "demo" / "v1.0.0").exists(), "a dormant release was written"
+
+
+def test_a_withdrawn_release_not_on_the_volume_is_not_damage(tmp_path):
+    stats = sync_all([_std(served=False)], tmp_path, log=lambda *a: None)
+
+    assert stats.recovered == 0, "nothing was rebuilt, so nothing may be reported as rebuilt"
+    assert stats.withdrawn_unrecorded == 0, "an empty root is not a damaged volume"
+    assert not (site_dir(tmp_path) / "demo" / "v1.0.0").exists(), "a withdrawn release was written"
+
+
+def test_a_withdrawn_release_with_files_but_no_record_is_reported(tmp_path):
+    vdir = site_dir(tmp_path) / "demo" / "v1.0.0"
+    vdir.mkdir(parents=True)
+    (vdir / "demo.xsd").write_bytes(b"<xs:schema/>")
+    lines: list[str] = []
+
+    stats = sync_all([_std(served=False)], tmp_path, log=lines.append)
+    print("\n".join(lines))
+
+    assert stats.withdrawn_unrecorded == 1
+    assert stats.recovered == 0, "nothing was rebuilt, so nothing may be reported as rebuilt"
+    assert not (vdir / "provenance.json").exists(), "an unverified record was invented"
+    assert (vdir / "demo.xsd").read_bytes() == b"<xs:schema/>", "a withdrawn release's files were touched"
