@@ -39,6 +39,7 @@ ROOT = find_root(Path(__file__).resolve().parent)
 SOURCES = sorted((ROOT / "src" / "cairn").glob("*.py"))
 REGISTRY = ROOT / "src" / "cairn" / "markers.py"
 SYNC_LOOP = ROOT / "deploy" / "sync-loop.sh"
+WEB_ENTRYPOINT = ROOT / "deploy" / "web-entrypoint.sh"
 # Every document a reader could reasonably be in when they meet a marker or an exit code.
 # Globbed rather than listed, because the checks below are about whether a fact is written down
 # somewhere a person will find it, not about which file holds it - and a doc set that cannot be
@@ -66,6 +67,7 @@ NOT_MARKERS = {
 # shows a human goes through its log() helper, so that is what is scanned: outside it the
 # script is full of shouted words that are shell (`trap ... TERM INT`, the exit-code names).
 SHELL_LOG_CALL = re.compile(r'log "([^"]*)"')
+SHELL_ECHO_CALL = re.compile(r'echo "([^"]*)"')
 
 
 def _emitted_strings(source: Path) -> set[str]:
@@ -182,6 +184,15 @@ def test_the_shell_loop_only_logs_registered_markers():
         "the scan found no known marker in sync-loop.sh's log() calls; if that is empty the "
         "guard is blind to the one file here that cannot be checked by import"
     )
+
+
+def test_the_web_entrypoint_only_logs_registered_markers():
+    """web-entrypoint.sh cannot import the registry either, and it logs with plain echo."""
+    logged = SHELL_ECHO_CALL.findall(WEB_ENTRYPOINT.read_text(encoding="utf-8"))
+    found = {m.group(0) for line in logged for m in MARKER_SHAPED.finditer(line)}
+    unknown = sorted(found - MARKERS - NOT_MARKERS)
+    assert not unknown, f"deploy/web-entrypoint.sh logs unregistered markers: {unknown}"
+    assert Marker.ROUTES_REJECTED in found, "the scan found ROUTES REJECTED nowhere in the entrypoint"
 
 
 def test_the_exit_code_table_describes_the_unit_the_code_counts():

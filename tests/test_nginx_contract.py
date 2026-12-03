@@ -497,3 +497,70 @@ def test_a_frozen_publication_beside_a_draft_is_still_immutable(client):
     """The other direction: the draft rule must not leak onto its neighbours."""
     assert "immutable" in client.get("/demo/v1.0.0/demo.xsd").headers["cache-control"]
     assert "immutable" in client.get("/demo/v1/schematron/2026-07/demo.sch").headers["cache-control"]
+
+
+# --- the web entrypoint, when nginx refuses the generated routes --------------------------------
+
+def test_the_web_container_starts_on_its_baked_routes_when_the_volume_is_refused(tmp_path):
+    """With `nginx -t` failing on the routes in the volume, the entrypoint exited under `set -e`,
+    the container restarted, refused the same file, and exited again: a full outage over one bad
+    cycle, although the image carries routes that were good when it was built."""
+    site, conf, seed_conf = tmp_path / "site", tmp_path / "conf", tmp_path / "seed-conf"
+    for directory in (site, conf, seed_conf):
+        directory.mkdir()
+    (site / "index.html").write_text("<html><body>registry</body></html>", encoding="utf-8")
+    (seed_conf / "cairn-routes.conf").write_text("location = /baked { return 204; }\n", encoding="utf-8")
+    broken = "location = /demo/v1 {\n    is a draft: a split comment\n}\n"
+    (conf / "cairn-routes.conf").write_text(broken, encoding="utf-8")
+
+    name, port = "cairn-entrypoint-test", _free_port()
+    subprocess.run(["docker", "rm", "-f", name], capture_output=True)
+    started = subprocess.run(
+        [
+            "docker", "run", "-d", "--name", name, "-p", f"127.0.0.1:{port}:8080",
+            "-v", f"{site}:/usr/share/nginx/html",
+            "-v", f"{conf}:/etc/nginx/cairn",
+            "-v", f"{seed_conf}:/seed-conf:ro",
+            "-v", f"{REPO_ROOT / 'deploy' / 'nginx.conf'}:/etc/nginx/nginx.conf:ro",
+            "-v", f"{REPO_ROOT / 'deploy' / 'mime.types'}:/etc/nginx/mime.types:ro",
+            "-v", f"{REPO_ROOT / 'deploy' / 'web-entrypoint.sh'}:/usr/local/bin/web-entrypoint.sh:ro",
+            "--entrypoint", "/bin/sh", NGINX_IMAGE, "/usr/local/bin/web-entrypoint.sh",
+        ],
+        capture_output=True, text=True,
+    )
+    assert started.returncode == 0, started.stderr
+    url = f"http://127.0.0.1:{port}"
+    try:
+        for _ in range(50):
+            try:
+                if httpx.get(f"{url}/healthz", timeout=1.0).status_code == 200:
+                    break
+            except httpx.HTTPError:
+                pass
+            time.sleep(0.2)
+        logs = subprocess.run(["docker", "logs", name], capture_output=True, text=True)
+        print(logs.stdout, logs.stderr)
+        assert httpx.get(f"{url}/healthz", timeout=2.0).status_code == 200, "the container never served"
+        assert httpx.get(f"{url}/baked", timeout=2.0).status_code == 204, "not serving the baked routes"
+        assert "ROUTES REJECTED" in logs.stderr + logs.stdout
+        assert (conf / "cairn-routes.conf.rejected").read_text(encoding="utf-8") == broken
+    finally:
+        subprocess.run(["docker", "rm", "-f", name], capture_output=True)
+
+
+def test_the_registry_renders_routes_nginx_accepts(tmp_path):
+    """The contract fixture is one hand-built standard; this is every manifest in the repo."""
+    from cairn.manifest import load_all
+
+    conf = tmp_path / "conf"
+    conf.mkdir()
+    (conf / "cairn-routes.conf").write_text(render_routes(load_all(REPO_ROOT)), encoding="utf-8")
+    checked = subprocess.run(
+        ["docker", "run", "--rm", "--entrypoint", "nginx",
+         "-v", f"{conf}:/etc/nginx/cairn:ro",
+         "-v", f"{REPO_ROOT / 'deploy' / 'nginx.conf'}:/etc/nginx/nginx.conf:ro",
+         "-v", f"{REPO_ROOT / 'deploy' / 'mime.types'}:/etc/nginx/mime.types:ro",
+         NGINX_IMAGE, "-t"],
+        capture_output=True, text=True,
+    )
+    assert checked.returncode == 0, checked.stderr

@@ -171,6 +171,13 @@ publication's notes) could not be read, so those pages fell back to their one-li
 site is live and every URL resolves; the pages are just missing their descriptions. Fix the
 file's encoding or its permissions.
 
+**`ROUTES REJECTED`** - printed by the web container, not by `cairn`. nginx refused the
+generated routes file (`cairn-routes.conf`). While running, the container keeps serving its
+previous config; at start-up it copies the file to `cairn-routes.conf.rejected` and serves the
+routes baked into its image instead, so the site stays up on routes as old as the image. Run
+`nginx -t` in the web container to see why, fix the manifest that produced it, and the next
+sync cycle's routes are picked up within a minute.
+
 **`BUILD FAILED`** - printed by the syncer loop, not by `cairn`. The replication succeeded but
 the render did not, so the site is serving its previous state: correct, just not current.
 

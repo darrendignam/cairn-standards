@@ -35,7 +35,19 @@ if [ -d /seed-conf ] && [ -z "$(ls -A "$CONF_DIR" 2>/dev/null || true)" ]; then
   cp -a /seed-conf/. "$CONF_DIR"/
 fi
 
-nginx -t
+# A routes file nginx refuses must not take the site down. Exiting here under `set -e` had the
+# container restart, refuse the same file and exit again: a full outage over one bad cycle,
+# when the image carries routes that were good when it was built. Keep the rejected file for
+# diagnosis (`*.rejected` is outside the `*.conf` include) and start on the baked ones. The
+# watcher below moves to the syncer's next routes file as soon as nginx accepts one.
+if ! nginx -t; then
+  echo "[web] ROUTES REJECTED: nginx refused the generated routes; starting on the routes baked into this image" >&2
+  for routes in "$CONF_DIR"/*.conf; do
+    [ -e "$routes" ] && cp "$routes" "$routes.rejected"
+  done
+  cp -a /seed-conf/. "$CONF_DIR"/
+  nginx -t
+fi
 
 # Content needs no reload; nginx picks up new files as they are served. Only the generated
 # routes do, so watch those specifically and reload when they actually change. The previous
@@ -58,7 +70,7 @@ watch_routes() {
     else
       # Left unrecorded on purpose, so a corrected routes file is picked up on the next poll
       # rather than being treated as already handled.
-      echo "[web] routes changed but config test failed; still serving the previous config"
+      echo "[web] ROUTES REJECTED: routes changed but nginx refused them; still serving the previous config" >&2
     fi
   done
 }
