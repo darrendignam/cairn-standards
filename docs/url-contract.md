@@ -88,6 +88,23 @@ are identifiers rather than resources fetched at serve time, so the scheme here 
 consistency, not liveness. Do not change them to https without confirming the certificate has
 been renewed first.
 
+## Standards with no namespace
+
+Not every standard is an XML vocabulary. One published as documents people read (reports, a
+reference model, a spreadsheet template) is declared `kind: document` in its manifest, and its
+URLs differ in one place only: nothing declares `/<id>/vN` as a namespace, so it is not one.
+
+| URL | Schema standard | Document standard |
+| --- | --- | --- |
+| `/<id>/vN` | Namespace document, or `303` to the schema for XML clients; `Vary: Accept` | `303` to `/<id>/vX.Y.Z`, the latest release of the line, whatever the client accepts |
+| `/<id>/vN/<file>` | `303` to the file under the latest release | the same |
+| `/<id>/vX.Y.Z/<file>` | The file. Permanent, immutable | the same |
+
+A document standard has no namespace document, no `namespace` in `catalog.json` (its entry says
+`"kind": "document"` instead), no validation-rules track, and its `/<id>/vN` is left out of
+`sitemap.xml` because it is a redirect. Its files are served with their registered media types,
+and `nosniff` like everything else, so a macro-enabled `.xlsm` downloads rather than opening.
+
 ## Schemas and rules are two separate tracks
 
 A schema version is frozen for ever once published. Validation rules are revised on a cadence

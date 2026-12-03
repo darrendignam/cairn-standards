@@ -33,6 +33,10 @@ Key ideas:
 
 - **`source`** points at where the artifacts really live (a GitHub repo + ref). Cairn fetches
   from there - it does not store schema bytes in this repo.
+- **`kind`** is `schema` (the default) for an XML vocabulary, or `document` for a standard
+  published as files people read - reports, a model, a spreadsheet. A document standard has no
+  namespace, so `/<id>/vN` simply redirects to its latest release; see the
+  [manifest reference](docs/manifest-reference.md#kind).
 - **`major_lines[].latest`** is the concrete version that `/<id>/vN` redirects to.
 - **`releases[].artifacts[]`** lists the files to replicate for that version. Each artifact has a
   `role` (`schema`, `relaxng`, `nvdl`, `schematron`, `taglibrary-html`, `taglibrary-pdf`, …) that

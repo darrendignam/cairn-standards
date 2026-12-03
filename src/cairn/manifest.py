@@ -48,6 +48,24 @@ class Lifecycle(StrEnum):
     PUBLISHED = "published"
 
 
+class Kind(StrEnum):
+    """What a standard publishes, which decides what its major-line URL `/<id>/vN` is.
+
+    For a schema it is the namespace URI the instance documents declare, so it has to answer
+    with a namespace document (RDDL) and negotiate to the schema. A document standard (a report,
+    a model, a template) has no XML vocabulary and nothing declares that URL, so there it is
+    simply the latest release of the line.
+    """
+
+    SCHEMA = "schema"
+    DOCUMENT = "document"
+
+
+# Roles that describe part of an XML vocabulary. A document standard has none for them to be
+# part of, and each would put an RDDL nature on a namespace document that does not exist.
+SCHEMA_ROLES = frozenset({"schema", "relaxng", "nvdl", "schematron", "taglibrary-html", "taglibrary-pdf"})
+
+
 # --------------------------------------------------------------------------- models
 
 
@@ -291,6 +309,7 @@ class Standard:
     source: Source
     major_lines: list[MajorLine]
     releases: list[Release]
+    kind: Kind = Kind.SCHEMA
     rules: list[RuleSet] = field(default_factory=list)
     based_on: str | None = None
     links: list[Link] = field(default_factory=list)
@@ -312,7 +331,14 @@ class Standard:
     def major_line(self, major: int) -> MajorLine | None:
         return next((m for m in self.major_lines if m.major == major), None)
 
-    def namespace_for(self, major: int) -> str:
+    @property
+    def has_namespace(self) -> bool:
+        return self.kind is Kind.SCHEMA
+
+    def namespace_for(self, major: int) -> str | None:
+        """One major line's namespace URI, or None for a standard with no XML vocabulary."""
+        if not self.has_namespace:
+            return None
         ml = self.major_line(major)
         if ml and ml.namespace:
             return ml.namespace
@@ -466,6 +492,7 @@ def _build(data: dict[str, Any], directory: Path) -> Standard:
         source=source,
         major_lines=major_lines,
         releases=releases,
+        kind=Kind(data.get("kind", Kind.SCHEMA)),
         rules=rules,
         based_on=data.get("based_on"),
         links=[Link(label=l["label"], url=l["url"]) for l in data.get("links", [])],
@@ -679,6 +706,7 @@ def _semantic_checks(std: Standard, manifest_file: Path) -> list[str]:
 
     errors.extend(_rules_checks(std))
     errors.extend(_locator_checks(std))
+    errors.extend(_kind_checks(std))
 
     for rel in std.publications():
         names = [a.name for a in rel.artifacts]
@@ -795,6 +823,27 @@ def artifact_locator(std: Standard, rel: Publication, art: Artifact) -> dict[str
     return located
 
 
+def _kind_checks(std: Standard) -> list[str]:
+    """A document standard has no XML vocabulary, so nothing that only means something for one."""
+    if std.kind is not Kind.DOCUMENT:
+        return []
+    errors = [
+        f"major_line v{ml.major}: a document standard has no namespace"
+        for ml in std.major_lines
+        if ml.namespace
+    ]
+    if std.rules:
+        errors.append("rules: a document standard has no schema for validation rules to apply to")
+    errors += [
+        f"{unit.noun} {unit.slug}: artifact {art.name} has role '{art.role}', which only a "
+        f"schema standard can use; use documentation, license or other"
+        for unit in std.publications()
+        for art in unit.artifacts
+        if art.role in SCHEMA_ROLES
+    ]
+    return errors
+
+
 def compare_to_baseline(current: list[Standard], baseline: list[Standard]) -> list[str]:
     """Report edits that would break an already-published URL.
 
@@ -835,6 +884,13 @@ def compare_to_baseline(current: list[Standard], baseline: list[Standard]) -> li
                     f"stay published."
                 )
             continue
+        # /<id>/vN is a namespace document for a schema and a redirect for a document, and
+        # every published citation of it was made under the first meaning.
+        if std.kind != was.kind and any(p.ever_published for p in was.publications()):
+            errors.append(
+                f"{std.id}: kind changed from '{was.kind}' to '{std.kind}', but it has published "
+                f"releases. That changes what /{std.id}/vN answers for everyone who cited it."
+            )
         for old_unit in was.publications():
             if not old_unit.ever_published:
                 continue

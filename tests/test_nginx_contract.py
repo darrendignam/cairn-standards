@@ -24,7 +24,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from cairn.manifest import Lifecycle, Artifact, MajorLine, Release, RuleSet, Source, Standard, Steward
+from cairn.manifest import Kind, Lifecycle, Artifact, MajorLine, Release, RuleSet, Source, Standard, Steward
 from cairn.nginx import render_routes
 from cairn.util import _EXT_MEDIA_TYPES, SITE_LOCK_NAME, TEMP_PREFIX
 
@@ -91,6 +91,30 @@ def _standard() -> Standard:
     )
 
 
+def _document_standard() -> Standard:
+    """A standard of files people read, with no XML vocabulary and so no namespace."""
+    return Standard(
+        id="model",
+        title="A Model",
+        summary="s",
+        kind=Kind.DOCUMENT,
+        steward=Steward(org="x"),
+        source=Source(type="github", repo="o/model", ref="main"),
+        major_lines=[MajorLine(major=1, latest="1.0.0")],
+        releases=[
+            Release(
+                version="1.0.0",
+                lifecycle=Lifecycle.PUBLISHED,
+                ref="v1.0.0",
+                artifacts=[
+                    Artifact(name="model-guide.pdf", role="documentation", from_="repo", path="guide.pdf"),
+                    Artifact(name="model-template.xlsm", role="other", from_="repo", path="template.xlsm"),
+                ],
+            ),
+        ],
+    )
+
+
 def _record(lifecycle: Lifecycle, name: str) -> str:
     """A provenance record of the shape the sync writes, which the routes now read."""
     return json.dumps({"standard": "demo", "lifecycle": str(lifecycle), "artifacts": [{"name": name, "sha256": "0"}]})
@@ -104,6 +128,13 @@ def _write_site(root: Path) -> None:
     (release / "demo.xsd").write_text('<?xml version="1.0"?><schema/>', encoding="utf-8")
     (release / "provenance.json").write_text(_record(Lifecycle.PUBLISHED, "demo.xsd"), encoding="utf-8")
     (release / "SHA256SUMS").write_text("0  demo.xsd\n", encoding="utf-8")
+
+    document = root / "model" / "v1.0.0"
+    document.mkdir(parents=True)
+    (document / "index.html").write_text("<html><body>model release</body></html>", encoding="utf-8")
+    (document / "model-guide.pdf").write_bytes(b"%PDF-1.7\n")
+    (document / "model-template.xlsm").write_bytes(b"PK\x03\x04")
+    (document / "provenance.json").write_text(_record(Lifecycle.PUBLISHED, "model-guide.pdf"), encoding="utf-8")
 
     draft = root / "demo" / "v1.1.0"
     draft.mkdir(parents=True)
@@ -163,7 +194,7 @@ def base_url(tmp_path_factory) -> str:
     conf.mkdir()
     _write_site(site)
     # With the document root, as `cairn build` generates them: some answers depend on the disk.
-    (conf / "cairn-routes.conf").write_text(render_routes([_standard()], site), encoding="utf-8")
+    (conf / "cairn-routes.conf").write_text(render_routes([_standard(), _document_standard()], site), encoding="utf-8")
 
     port = _free_port()
     subprocess.run(["docker", "rm", "-f", CONTAINER_NAME], capture_output=True)
@@ -569,3 +600,33 @@ def test_the_registry_renders_routes_nginx_accepts(tmp_path):
         capture_output=True, text=True,
     )
     assert checked.returncode == 0, checked.stderr
+
+
+# --- a document standard ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("accept", ["text/html", "application/xml", "*/*"])
+def test_a_document_major_line_is_its_latest_release_whatever_is_accepted(client, accept):
+    """No namespace, so nothing to negotiate: `/<id>/vN` is the latest release of the line."""
+    resp = client.get("/model/v1", headers={"Accept": accept})
+    assert resp.status_code == 303 and resp.headers["location"] == "/model/v1.0.0", resp.headers
+    assert "accept" not in _vary(resp), "nothing varies, so a cache may share one answer"
+    assert client.get(resp.headers["location"]).status_code == 200
+
+
+def test_a_document_file_under_the_major_line_pins_to_the_latest(client):
+    resp = client.get("/model/v1/model-guide.pdf")
+    assert resp.status_code == 303 and resp.headers["location"] == "/model/v1.0.0/model-guide.pdf"
+
+
+@pytest.mark.parametrize(
+    ("name", "media_type"),
+    [("model-template.xlsm", "application/vnd.ms-excel.sheet.macroEnabled.12"), ("model-guide.pdf", "application/pdf")],
+)
+def test_a_published_document_file_is_served_as_itself_and_forever(client, name, media_type):
+    """A macro-enabled workbook must not be sniffed into something a browser runs, and like any
+    frozen file it may be cached for good."""
+    resp = client.get(f"/model/v1.0.0/{name}")
+    assert resp.status_code == 200
+    assert resp.headers["content-type"] == media_type
+    assert resp.headers["x-content-type-options"] == "nosniff"
+    assert "immutable" in resp.headers["cache-control"]

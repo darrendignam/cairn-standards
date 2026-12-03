@@ -42,6 +42,8 @@ _EXT_MEDIA_TYPES = {
     ".xhtml": "application/xhtml+xml",
     ".html": "text/html",
     ".pdf": "application/pdf",
+    ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ".xlsm": "application/vnd.ms-excel.sheet.macroEnabled.12",
     ".json": "application/json",
     ".txt": "text/plain",
     ".css": "text/css",

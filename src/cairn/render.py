@@ -270,8 +270,9 @@ def render_site(standards: list[Standard], root: Path, log=print) -> int:
         )
         log(f"  [page] /{std.id}")
 
-        # Namespace (RDDL) document per major line
-        for ml in std.sorted_major_lines():
+        # Namespace (RDDL) document per major line. A document standard has no namespace, and
+        # its major-line URL redirects to the latest release instead.
+        for ml in std.sorted_major_lines() if std.has_namespace else []:
             latest = std.release(ml.latest)
             if latest is None:
                 continue
@@ -408,6 +409,7 @@ def _render_catalog(standards: list[Standard], root: Path) -> str:
         "standards": [
             {
                 "id": std.id,
+                "kind": std.kind,
                 "title": std.title,
                 "summary": std.summary,
                 "url": f"{BASE_URL}/{std.id}",
@@ -419,7 +421,7 @@ def _render_catalog(standards: list[Standard], root: Path) -> str:
                 "major_lines": [
                     {
                         "major": ml.major,
-                        "namespace": std.namespace_for(ml.major),
+                        **({"namespace": std.namespace_for(ml.major)} if std.has_namespace else {}),
                         "latest": ml.latest,
                         "latest_url": f"{BASE_URL}/{std.id}/v{ml.latest}",
                         **_rules_pointer(std, ml.major, site_dir(root)),

@@ -127,6 +127,9 @@ On any publication whose baseline `lifecycle` is `published`:
 - **repointing where an artifact comes from** - `path`, `repo`, `ref`, or an inherited
   `source.ref`. Same URL, different bytes.
 
+And on a standard with any published release, **changing its `kind`**: `/<id>/vN` is a namespace
+document for a schema and a redirect for a document, and every citation was made under one.
+
 All of them have the same fix: leave the published thing alone and publish a new one. For
 rules that is cheap by design - a new revision costs the schema versions nothing.
 

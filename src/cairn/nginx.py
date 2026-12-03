@@ -90,17 +90,7 @@ def _standard_block(std: Standard, site: Path | None) -> str:
     for ml in std.sorted_major_lines():
         v = ml.major
         latest = ml.latest
-        # Namespace document for the major line. Browsers (and anything not explicitly asking
-        # for XML) get the human-readable RDDL page; XML tools that send Accept: application/xml
-        # are content-negotiated straight to the current schema.
-        lines += [
-            f"location = /{std.id}/v{v} {{",
-            f"    set $cairn_vary Accept;",
-            f"    if ($cairn_wants_xml) {{ return 303 /{std.id}/v{latest}/{_schema_name(std, latest)}; }}",
-            f"    default_type application/xhtml+xml;",
-            f"    try_files /{std.id}/_ns/v{v}.xhtml =404;",
-            f"}}",
-        ]
+        lines += _major_line_location(std, v, latest)
         # Before the pin-to-latest regex below, which would otherwise swallow every one of
         # these. See the module docstring.
         lines += _rules_locations(std, v, site)
@@ -118,6 +108,26 @@ def _standard_block(std: Standard, site: Path | None) -> str:
 
     lines.append("")
     return "\n".join(lines)
+
+
+def _major_line_location(std: Standard, major: int, latest: str) -> list[str]:
+    """What `/<id>/vN` itself answers.
+
+    For a schema it is the namespace URI. Browsers (and anything not explicitly asking for XML)
+    get the human-readable RDDL page; XML tools that send Accept: application/xml are
+    content-negotiated straight to the current schema. A document standard has no namespace, so
+    the major line is simply its latest release, whatever the client accepts.
+    """
+    if not std.has_namespace:
+        return [f"location = /{std.id}/v{major} {{ return 303 /{std.id}/v{latest}; }}"]
+    return [
+        f"location = /{std.id}/v{major} {{",
+        f"    set $cairn_vary Accept;",
+        f"    if ($cairn_wants_xml) {{ return 303 /{std.id}/v{latest}/{_schema_name(std, latest)}; }}",
+        f"    default_type application/xhtml+xml;",
+        f"    try_files /{std.id}/_ns/v{major}.xhtml =404;",
+        f"}}",
+    ]
 
 
 def _rules_locations(std: Standard, major: int, site: Path | None) -> list[str]:

@@ -13,8 +13,12 @@
     <li class="card">
       <h3>Major line v{{ ml.major }} <span class="note">→ latest {{ ml.latest }}</span></h3>
       <dl class="kv">
+        {% if std.has_namespace %}
         <dt>Namespace</dt><dd><code>{{ std.namespace_for(ml.major) }}</code></dd>
         <dt>Namespace doc</dt><dd><a href="/{{ std.id }}/v{{ ml.major }}">/{{ std.id }}/v{{ ml.major }}</a> (RDDL)</dd>
+        {% else %}
+        <dt>Always latest</dt><dd><a href="/{{ std.id }}/v{{ ml.major }}">/{{ std.id }}/v{{ ml.major }}</a> (redirects to the newest v{{ ml.major }}.x.y)</dd>
+        {% endif %}
         <dt>Latest release</dt><dd><a href="/{{ std.id }}/v{{ ml.latest }}">/{{ std.id }}/v{{ ml.latest }}</a></dd>
       </dl>
     </li>
