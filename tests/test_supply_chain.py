@@ -130,3 +130,19 @@ def test_the_images_install_only_the_lock(dockerfile):
         f"{dockerfile} runs Python {python and python.group(1)} but the lock was compiled for "
         f"{header and header.group(1)}, so a version-conditional dependency could be missing"
     )
+
+
+@pytest.mark.parametrize("dockerfile", ["Dockerfile", "Dockerfile.syncer"])
+def test_dependabot_never_moves_an_image_to_a_new_line(dockerfile):
+    """It proposed Python 3.15 against a lock compiled for 3.12, and nginx's odd-numbered
+    mainline against a deliberate move to the stable one, on its first run."""
+    config = yaml.safe_load((REPO_ROOT / ".github" / "dependabot.yml").read_text(encoding="utf-8"))
+    docker = next(u for u in config["updates"] if u["package-ecosystem"] == "docker")
+    held = {
+        rule["dependency-name"]
+        for rule in docker.get("ignore", [])
+        if {"version-update:semver-major", "version-update:semver-minor"} <= set(rule.get("update-types", []))
+    }
+    for image in re.findall(r"^FROM ([\w./-]+):", (REPO_ROOT / "deploy" / dockerfile).read_text(encoding="utf-8"), re.M):
+        print(f"{dockerfile}: {image} held to its line: {image in held}")
+        assert image in held, f"{dockerfile}: Dependabot would move {image} to a new minor line"
