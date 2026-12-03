@@ -16,6 +16,12 @@
     },
     "title": { "type": "string", "minLength": 1 },
     "summary": { "type": "string", "minLength": 1, "description": "One or two sentences for the landing page and catalog." },
+    "kind": {
+      "type": "string",
+      "enum": ["schema", "document"],
+      "default": "schema",
+      "description": "schema: an XML vocabulary, whose /<id>/vN URL is its namespace. document: files read by people (reports, models, templates); /<id>/vN redirects to the latest release, and rules, namespaces and the XML artifact roles are refused."
+    },
     "based_on": { "type": "string", "description": "The source standard this is based on, e.g. 'International Standard for Describing Functions (ISDF), 2007'." },
     "steward": {
       "type": "object",

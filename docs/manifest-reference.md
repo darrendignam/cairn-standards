@@ -31,6 +31,26 @@ based_on: "International Standard for Describing Functions (ISDF), 2007"   # opt
 and it must **not** encode the responsible organisation. Organisations change; the identifier
 should not. `assets` and `healthz` are taken by the site itself and cannot be used.
 
+## Kind
+
+```yaml
+kind: document   # optional; the default is schema
+```
+
+`schema` (the default) is an XML vocabulary. Its major-line URL `/<id>/vN` is the namespace URI
+that instance documents declare, so it answers with a namespace document (RDDL) and negotiates
+XML clients to the schema.
+
+`document` is a standard published as files people read: reports, a reference model, a
+spreadsheet template. Nothing declares its major-line URL, so `/<id>/vN` redirects to the latest
+release of the line and there is no namespace document. A document standard cannot have
+`rules`, a major line `namespace`, or an artifact whose role describes part of an XML
+vocabulary (`schema`, `relaxng`, `nvdl`, `schematron`, `taglibrary-html`, `taglibrary-pdf`);
+its files use `documentation`, `license` or `other`.
+
+Once any release is published, `kind` cannot change: every citation of `/<id>/vN` was made under
+one meaning or the other.
+
 ## Steward and links
 
 ```yaml
@@ -276,6 +296,7 @@ A manifest can be perfectly schema-valid and still fail these:
   an empty, `.` or `..` segment, a backslash, or a percent-encoded separator, any of which
   would fetch from a different repository than the one recorded in provenance
 - each artifact name is a bare filename and is not one Cairn generates
+- a `kind: document` standard has no `rules`, no major line `namespace`, and no XML artifact role
 - a rules revision's label is a real calendar date, and `applies_to` has a `major_lines` entry,
   and no two revisions share a major line and a label
 - a revision's `tested_against` and `minimum_version` each name a release of this standard in
