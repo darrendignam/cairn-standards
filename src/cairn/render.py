@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import html
 import json
+import re
 from datetime import datetime, timezone
+from html.parser import HTMLParser
 from importlib import resources
 from pathlib import Path
 
@@ -144,13 +146,41 @@ def _artifact_views(std: Standard, rel: Publication, root: Path) -> list[dict]:
     return views
 
 
-def _read_content(path: Path, log, degraded: list[str]) -> str | None:
+def _content_refusal(path: Path, folder: Path) -> str | None:
+    """Why *path* may not be read as prose for the standard in *folder*, or None if it may.
+
+    The folder is resolved on its own rather than through `content/`, so a `content` that is
+    itself a link to somewhere else is caught as well as a link in its place.
+    """
+    if path.is_symlink():
+        return "it is a symbolic link"
+    if not path.resolve().is_relative_to(folder.resolve()):
+        return f"it resolves outside {folder}"
+    return None
+
+
+def _read_content(std: Standard, name: str, log, degraded: list[str]) -> str | None:
     """Optional prose beside a manifest. Unreadable prose must not stop a build.
 
     These files are decoration: the page has a summary to fall back on. Letting a damaged one
     raise would take down the render of every other standard along with it.
+
+    A symbolic link is refused rather than followed, and so is a path that resolves outside the
+    standard's folder. `is_file()` and `read_text()` both follow links, so a committed link named
+    content/overview.md published whatever it pointed at, /proc/self/environ included (#51).
+    `cairn validate` refuses every link under standards/ long before this; this is the same
+    refusal at the point where the bytes are read and published.
     """
-    if not path.is_file():
+    content = std.content_dir
+    if content is None:
+        return None
+    path = content / name
+    if not path.is_symlink() and not path.is_file():
+        return None
+    refused = _content_refusal(path, content.parent)
+    if refused:
+        log(f"  [WARN] {path} was refused and skipped: {refused}")
+        degraded.append(str(path))
         return None
     try:
         return read_text(path)
@@ -160,22 +190,140 @@ def _read_content(path: Path, log, degraded: list[str]) -> str | None:
         return None
 
 
+# Prose is Markdown from a merged pull request, and it used to reach the pages exactly as
+# Markdown rendered it: `<script>`, an `onerror` handler and a `javascript:` link all did (#52).
+# What Markdown produces is now rebuilt from these allowlists. The tags are the ones the
+# extensions in use (extra, sane_lists, toc) emit; any other tag is shown as text.
+_PROSE_TAGS = frozenset({
+    "a", "abbr", "blockquote", "br", "code", "dd", "div", "dl", "dt", "em", "h1", "h2", "h3",
+    "h4", "h5", "h6", "hr", "img", "li", "ol", "p", "pre", "strong", "sup", "table", "tbody",
+    "td", "th", "thead", "tr", "ul",
+})
+_VOID_TAGS = frozenset({"br", "hr", "img"})
+# Attributes have to be filtered as well as tags, and no Markdown option does it: attr_list
+# lets an author put any attribute on any element (`{: onclick=... }`), and fenced_code writes
+# the same into HTML it assembles itself, which never passes through Markdown's element tree.
+_GLOBAL_ATTRIBUTES = frozenset({"id", "class", "title"})
+_TAG_ATTRIBUTES = {
+    "a": frozenset({"href"}),
+    "img": frozenset({"src", "alt"}),
+    "ol": frozenset({"start"}),
+    "td": frozenset({"align"}),
+    "th": frozenset({"align"}),
+}
+_URL_ATTRIBUTES = frozenset({"href", "src"})
+_URL_SCHEMES = frozenset({"http", "https", "mailto"})
+_URL_SCHEME = re.compile(r"\A([A-Za-z][A-Za-z0-9+.-]*):")
+# What a browser discards before it reads a scheme (WHATWG URL): every tab and newline, and
+# leading or trailing C0 controls and spaces. Without this, `java\tscript:` is not javascript
+# to the check and is to the browser.
+_URL_DISCARDED = re.compile(r"[\t\n\r]")
+_URL_TRIMMED = "".join(map(chr, range(0x21)))
+# Tables align with the `align` attribute rather than an inline `style`, which the
+# Content-Security-Policy in deploy/nginx.conf refuses and _TAG_ATTRIBUTES does not allow.
+_MARKDOWN_CONFIGS = {"extra": {"tables": {"use_align_attribute": True}}}
+
+
+def _is_safe_url(url: str) -> bool:
+    """Whether *url* leads only to an http, https or mailto address, or is relative to the page."""
+    scheme = _URL_SCHEME.match(_URL_DISCARDED.sub("", url).strip(_URL_TRIMMED))
+    return scheme is None or scheme.group(1).lower() in _URL_SCHEMES
+
+
+class _ProseSanitiser(HTMLParser):
+    """Rebuild Markdown's HTML from the allowlists above: formatting and links, never script.
+
+    Rebuilt rather than filtered. Every tag and attribute in the output is written here from an
+    allowlist, every value and every piece of text is escaped again, so a construct this parser
+    reads differently from a browser comes out as text, never as markup. A tag that is not
+    allowed is shown as text, which is also what tells an author it did nothing. Comments,
+    declarations and processing instructions are dropped, because HTMLParser's handlers for
+    them do nothing; authors use comments for notes to each other. Elements still open at the
+    end are closed, so an unclosed tag cannot swallow the page template around the prose.
+    """
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self._out: list[str] = []
+        self._open: list[str] = []
+        self.neutralised: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        self._start(tag, attrs)
+
+    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        self._start(tag, attrs)
+        if tag in _PROSE_TAGS and tag not in _VOID_TAGS:
+            self.handle_endtag(tag)
+
+    def _start(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag not in _PROSE_TAGS:
+            self.neutralised.append(f"<{tag}> shown as text")
+            self._out.append(html.escape(self.get_starttag_text() or ""))
+            return
+        allowed = _GLOBAL_ATTRIBUTES | _TAG_ATTRIBUTES.get(tag, frozenset())
+        kept: dict[str, str] = {}
+        for name, value in attrs:
+            value = value or ""
+            if name in kept:
+                continue  # a browser keeps the first of a repeated attribute, and so does this
+            if name not in allowed or (name in _URL_ATTRIBUTES and not _is_safe_url(value)):
+                self.neutralised.append(f"{name} {value[:60]!r} removed from <{tag}>")
+                continue
+            kept[name] = value
+        rendered = "".join(f' {name}="{html.escape(value)}"' for name, value in kept.items())
+        if tag in _VOID_TAGS:
+            self._out.append(f"<{tag}{rendered} />")
+        else:
+            self._out.append(f"<{tag}{rendered}>")
+            self._open.append(tag)
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag not in _PROSE_TAGS:
+            self._out.append(html.escape(f"</{tag}>"))
+            return
+        # Closing an element closes everything opened inside it, so the output nests even when
+        # the input does not. An end tag for nothing open is dropped.
+        if tag in self._open:
+            while (closed := self._open.pop()) != tag:
+                self._out.append(f"</{closed}>")
+            self._out.append(f"</{tag}>")
+
+    def handle_data(self, data: str) -> None:
+        self._out.append(html.escape(data, quote=False))
+
+    def result(self) -> str:
+        self.close()
+        return "".join(self._out) + "".join(f"</{tag}>" for tag in reversed(self._open))
+
+
+def _prose_html(source: str, extensions: list[str], where: str, log) -> str:
+    """Markdown from a pull request as HTML that can format and link, and can carry no script.
+
+    Markdown still parses raw HTML, so comments and code blocks behave as an author expects; its
+    output is what gets rebuilt. What was neutralised is logged under *where*, because a link
+    that silently vanished from a page is a question nobody can answer from the page.
+    """
+    sanitiser = _ProseSanitiser()
+    sanitiser.feed(md.markdown(source, extensions=extensions, extension_configs=_MARKDOWN_CONFIGS))
+    markup = sanitiser.result()
+    if sanitiser.neutralised:
+        log(f"  [WARN] {where}: unsafe markup neutralised: {'; '.join(sanitiser.neutralised)}")
+    return markup
+
+
 def _overview_html(std: Standard, log, degraded: list[str]) -> str:
-    cd = std.content_dir
-    src = _read_content(cd / "overview.md", log, degraded) if cd else None
+    src = _read_content(std, "overview.md", log, degraded)
     if not src:
         return f"<p>{html.escape(std.summary)}</p>"
-    return md.markdown(src, extensions=["extra", "sane_lists", "toc"])
+    return _prose_html(src, ["extra", "sane_lists", "toc"], f"{std.id} overview", log)
 
 
 def _notes_html(std: Standard, rel: Publication, log, degraded: list[str]) -> str | None:
-    cd = std.content_dir
-    src = _read_content(cd / rel.content_name, log, degraded) if cd else None
-    if src:
-        return md.markdown(src, extensions=["extra"])
-    if rel.notes:
-        return md.markdown(rel.notes, extensions=["extra"])
-    return None
+    src = _read_content(std, rel.content_name, log, degraded) or rel.notes
+    if not src:
+        return None
+    return _prose_html(src, ["extra"], f"{std.id} {rel.slug} notes", log)
 
 
 def _publication_ctx(std: Standard, rel: Publication, root: Path, log, degraded: list[str]) -> dict:

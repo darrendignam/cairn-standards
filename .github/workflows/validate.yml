@@ -37,6 +37,17 @@ jobs:
           pip install --require-hashes -r requirements-dev.lock
           pip install --no-deps --no-build-isolation -e .
 
+      # `cairn validate` below refuses the same thing in the working tree. This asks git, so it
+      # holds without Cairn's code and without a checkout that writes links as links: a link
+      # under standards/ is read through by every reader of those files, and one pointing at
+      # /proc/self/environ published the reader's environment (#51).
+      - name: No symbolic links under standards/
+        run: |
+          if git ls-files -s -- standards | grep '^120000 '; then
+            echo "::error::symbolic links under standards/ (listed above) are refused; commit the files themselves"
+            exit 1
+          fi
+
       - name: Validate manifests
         run: cairn validate
 

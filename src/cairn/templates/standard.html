@@ -75,6 +75,8 @@
   {% endfor %}
 
   <h2>About this standard</h2>
+  {# `safe` only because render._prose_html rebuilt this from an allowlist (#52). Never mark
+     anything else from a manifest or a content file safe. #}
   <div class="prose">{{ overview_html | safe }}</div>
 
   <h2>Steward &amp; links</h2>

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
@@ -747,8 +748,49 @@ def _semantic_checks(std: Standard, manifest_file: Path) -> list[str]:
     return errors
 
 
+def _refuse_symbolic_links(tree: Path) -> None:
+    """Refuse *tree* if it, or anything below it, is a symbolic link. Nothing in it is read first.
+
+    Every reader of these files follows links, and git checkouts and Docker's COPY both keep
+    them, so a committed link survives into every manifest mode. One named content/overview.md
+    and pointing at /proc/self/environ put the syncer's environment, and any GITHUB_TOKEN in it,
+    on a public landing page (#51). Nothing here has a reason to be a link, so none may be.
+
+    It runs before standard.yaml is opened because a YAML error quotes the line it failed on,
+    which for a link to a secret is the secret.
+    """
+    links = [tree] if tree.is_symlink() else _links_below(tree) if tree.is_dir() else []
+    if links:
+        raise ManifestError(
+            f"{tree}: symbolic links are refused, and nothing here was read:\n"
+            + "".join(f"  - {link}\n" for link in sorted(links))
+            + "  cairn would read whatever a link points at and could publish it. Commit the file itself."
+        )
+
+
+def _links_below(directory: Path) -> list[Path]:
+    """Every symbolic link under *directory*, found without following any of them."""
+
+    def unlistable(exc: OSError) -> None:
+        raise exc
+
+    links: list[Path] = []
+    # Raised rather than skipped: a directory this walk cannot see into is one whose links it
+    # cannot vouch for, and os.walk's default is to skip it in silence.
+    try:
+        for parent, dirnames, filenames in os.walk(directory, onerror=unlistable):
+            links += [
+                Path(parent, name) for name in (*dirnames, *filenames)
+                if os.path.islink(os.path.join(parent, name))
+            ]
+    except OSError as exc:
+        raise ManifestError(f"{directory}: cannot be listed to check for symbolic links: {exc}") from exc
+    return links
+
+
 def load_standard(directory: Path, validator: Draft202012Validator | None = None, root: Path | None = None) -> Standard:
     """Load and fully validate a single standard folder."""
+    _refuse_symbolic_links(directory)
     manifest_file = directory / "standard.yaml"
     if not manifest_file.is_file():
         raise ManifestError(f"{directory}: missing standard.yaml")
@@ -979,6 +1021,10 @@ def load_all(root: Path) -> list[Standard]:
     base = standards_dir(root)
     if not base.is_dir():
         return []
+    # The whole tree, not only the standard folders load_standard walks: a link in a folder
+    # with no standard.yaml is skipped below, and refusing it here is what lets validate say
+    # there is no link anywhere under standards/.
+    _refuse_symbolic_links(base)
     standards: list[Standard] = []
     for directory in sorted(p for p in base.iterdir() if p.is_dir()):
         if not (directory / "standard.yaml").is_file():
