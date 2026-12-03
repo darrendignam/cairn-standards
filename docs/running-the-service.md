@@ -147,6 +147,15 @@ Public `raw.githubusercontent.com` fetches need no authentication, but the GitHu
 SHA in the provenance record - and all GitHub requests share a rate limit. Setting
 `GITHUB_TOKEN` (or `GH_TOKEN`) lifts that limit. CI and the syncer both pass it through.
 
+The token you supply - in `deploy/.env`, or as the `github_token` secret to an image build -
+must be a **fine-grained personal access token whose repository access is "Public
+repositories"**, which makes it read-only and grants nothing else. Not a classic token, and not
+any token that can read a private repository. It is sent for every repository a manifest names,
+and a manifest is one pull request away: with a token that can read private repositories, a
+manifest naming one has the syncer fetch its files with those credentials and publish them on
+the site, where published bytes are write-once. CI needs nothing from you here: it uses the
+workflow's own token, which is scoped to this repository, and this repository is public.
+
 The token goes to `api.github.com` and `raw.githubusercontent.com` over https, and nowhere
 else. A request that starts at any other host never carries it, even if it is redirected onto
 GitHub, and a redirect from GitHub to another host drops it. A `from: url` artifact is
