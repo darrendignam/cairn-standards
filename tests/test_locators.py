@@ -13,7 +13,19 @@ from pathlib import Path
 import pytest
 from fakes import FakeClient, MANIFEST, workspace
 
-from cairn.manifest import ManifestError, artifact_locator, compare_to_baseline, load_all
+from cairn.manifest import (
+    Artifact,
+    Lifecycle,
+    MajorLine,
+    ManifestError,
+    Release,
+    Source,
+    Standard,
+    Steward,
+    artifact_locator,
+    compare_to_baseline,
+    load_all,
+)
 from cairn.sync import resolve
 
 XSD = "{ name: demo.xsd, role: schema, from: repo, path: demo.xsd }"
@@ -108,3 +120,28 @@ def test_a_field_the_source_type_ignores_is_refused(tmp_path, artifact, unused):
     with pytest.raises(ManifestError, match=f"does not use '{unused}'") as caught:
         load_all(workspace(tmp_path / "ws", {"demo": MANIFEST.replace(XSD, artifact)}))
     print(caught.value)
+
+
+# --- github-pages ------------------------------------------------------------------------------
+
+def _pages(repo: str) -> str:
+    art = Artifact(name="a.pdf", role="documentation", from_="github-pages", path="docs/a.pdf")
+    rel = Release(version="1.0.0", lifecycle=Lifecycle.DRAFT, artifacts=[art], ref="main")
+    std = Standard(
+        id="demo", title="Demo", summary="s", steward=Steward(org="x"),
+        source=Source(type="github", repo=repo, ref="main"),
+        major_lines=[MajorLine(major=1, latest="1.0.0")], releases=[rel],
+    )
+    return resolve(std, rel, art, FakeClient(b"")).url
+
+
+def test_a_project_site_is_served_under_its_repo_name():
+    assert _pages("owner/project") == "https://owner.github.io/project/docs/a.pdf"
+
+
+@pytest.mark.parametrize("repo", ["owner/owner.github.io", "Owner/owner.GitHub.io"])
+def test_a_user_or_organisation_site_is_served_from_the_root(repo):
+    """GitHub serves `<owner>/<owner>.github.io` at the root of the owner's domain. Treated as
+    a project site, every artifact resolved to a URL that does not exist."""
+    owner = repo.split("/")[0]
+    assert _pages(repo) == f"https://{owner}.github.io/docs/a.pdf"

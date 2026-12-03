@@ -156,7 +156,7 @@ artifact and then overwrite it with its own metadata.
 | `from` | Also needs | Fetched from |
 | --- | --- | --- |
 | `repo` | `path`, and a ref from somewhere | `raw.githubusercontent.com/<repo>/<ref>/<path>` |
-| `github-pages` | `path` | `https://<owner>.github.io/<name>/<path>` |
+| `github-pages` | `path` | `https://<owner>.github.io/<name>/<path>`, or `https://<owner>.github.io/<path>` for a `<owner>.github.io` repo |
 | `release-asset` | `asset` | a file attached to a GitHub Release |
 | `url` | `url` | that absolute URL, verbatim, without credentials |
 
@@ -167,7 +167,8 @@ artifact and then overwrite it with its own metadata.
   `ref` or `source.ref`. `asset` is matched against the release's asset names and supports
   globs; matching nothing, or more than one, fails rather than guessing.
 - `github-pages` derives the host from the repo, so `repo` must be the Pages repo and `path`
-  is the path within the published site.
+  is the path within the published site. A repo named `<owner>.github.io` is a user or
+  organisation site, which GitHub serves from the root of the domain.
 - Each type reads only its own fields, and an artifact that sets one its type never reads is
   refused rather than ignored. In particular `ref` on a `release-asset` does not choose the
   tag: use `release_tag`.

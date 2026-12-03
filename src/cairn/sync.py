@@ -148,7 +148,12 @@ def resolve(std: Standard, publication: Publication, art: Artifact, client: http
 
     if art.from_ == "github-pages":
         owner, name = _repo_owner_name(repo)
-        return Resolved(url=f"https://{owner}.github.io/{name}/{art.path}", repo=repo)
+        site = f"https://{owner}.github.io"
+        # A repo named `<owner>.github.io` is the owner's user or organization site, which
+        # GitHub serves from the root rather than under the repo name. GitHub treats the name
+        # case-insensitively.
+        base = site if name.lower() == f"{owner}.github.io".lower() else f"{site}/{name}"
+        return Resolved(url=f"{base}/{art.path}", repo=repo)
 
     if art.from_ == "release-asset":
         tag = ref
