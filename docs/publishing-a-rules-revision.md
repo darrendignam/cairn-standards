@@ -93,9 +93,11 @@ Three fields are specific to this track:
   beside the checksums. Nothing is gated on it. It must name a release of this standard in the
   same major line, so a typo is refused rather than published as a fact - and once this revision
   is `published`, that release must be published too. A draft is re-fetched from a branch every
-  cycle, so its version number does not identify any particular bytes; publishing a permanent
-  claim about it would be publishing a claim about nothing in particular. A draft revision may
-  cite a draft release, because it is exactly as provisional.
+  cycle, so its version number does not identify any particular bytes; stating it beside a
+  published revision's checksums would be a claim about nothing in particular. A draft revision
+  may cite a draft release, because it is exactly as provisional. Unlike the revision's files,
+  `tested_against` and `minimum_version` can still be corrected after it is published: the next
+  sync rewrites its `provenance.json` and leaves `SHA256SUMS` alone.
 
 And one that is usually absent:
 

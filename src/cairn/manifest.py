@@ -673,10 +673,13 @@ def _link_checks(std: Standard) -> list[str]:
 def _rules_checks(std: Standard) -> list[str]:
     """Consistency the schema cannot express, for the rules line only.
 
-    Every one of these guards a claim that ends up on a permanent page. A revision's URL and
-    its stated compatibility are both frozen the moment it is published, so a typo here is not
-    a validation nuisance, it is a false statement about what was tested that a later edit is
-    then refused permission to correct.
+    Every one of these guards a claim shown beside frozen bytes. A revision's label and major
+    line are its URL, frozen the moment it is published, so a typo there is permanent. Its
+    stated compatibility, `tested_against` and `minimum_version`, is not frozen:
+    `compare_to_baseline` allows editing it on a published revision and the sync rewrites the
+    provenance record to match, because only the rules' author knows it and a correction is
+    worth more than the first answer. So these checks hold on every edit of it, the first one
+    included, and keep each version it names one that exists and identifies particular bytes.
     """
     errors: list[str] = []
 
@@ -729,10 +732,9 @@ def _rules_checks(std: Standard) -> list[str]:
                 )
             # A version number only identifies bytes once that version is frozen. A draft is
             # re-fetched from a branch every cycle, so "tested against 1.1.0" names whatever
-            # 1.1.0 happened to be, which is not a statement anyone can act on - and once this
-            # revision is published the claim is permanent and the page carrying it can never
-            # be corrected. A draft revision may say it, because it is as provisional as the
-            # release it names.
+            # 1.1.0 happened to be, which is not a statement anyone can act on - and a published
+            # revision's page shows it beside frozen checksums as though it were settled. A
+            # draft revision may say it, because it is as provisional as the release it names.
             if rules.ever_published and not target.ever_published:
                 errors.append(
                     f"rules revision {rules.revision} is published, but its {field_name} names "
