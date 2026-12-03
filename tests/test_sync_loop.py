@@ -42,11 +42,13 @@ def _exit_code_defs() -> str:
 
 def _run_cycles(
     tmp_path: Path, *, build_rc: int = 0, sync_rc: int = 0, cycles: int = 1, pulls: list[int] | None = None,
+    cloned: bool = True,
 ) -> str:
     """Start the loop, let it finish *cycles* cycles, stop it, and return everything it logged.
 
-    With *pulls*, the repo directory is a git checkout and a stubbed `git pull` exits with each
-    code in turn, then 0 once the list runs out.
+    With *pulls*, the repo directory is a git checkout and a stubbed `git` exits with each code
+    in turn, then 0 once the list runs out. It is one the loop cloned from REPO_URL unless
+    *cloned* is false, in which case it stands for a bind-mounted checkout.
     """
     stub_dir = tmp_path / "bin"
     stub_dir.mkdir()
@@ -96,6 +98,10 @@ def _run_cycles(
         "SYNC_INTERVAL": "3600" if cycles == 1 else "0",
         "VERIFY_INTERVAL": "3600",
     }
+    if pulls is not None and cloned:
+        # Never contacted: the checkout already exists, so the loop pulls (the stub) rather
+        # than cloning.
+        env["REPO_URL"] = "https://example.invalid/cairn-standards.git"
 
     proc = subprocess.Popen(
         ["/bin/sh", str(SYNC_LOOP)], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
@@ -295,6 +301,17 @@ def test_a_successful_pull_resets_the_count(tmp_path):
     assert not _stale_lines(log), "failures either side of a good pull were added together"
 
 
+def test_a_bind_mounted_checkout_is_never_pulled(tmp_path):
+    """The host keeps a bind-mounted checkout current, and mounts it read-only or as another
+    user, so a pull from here always failed and raised REPOSITORY STALE after three cycles."""
+    log = _run_cycles(tmp_path, cycles=4, pulls=[1, 1, 1, 1], cloned=False)
+    print(log)
+
+    assert "git pull" not in log
+    assert not _stale_lines(log), log
+    assert (tmp_path / "pull-codes").read_text().split() == ["1", "1", "1", "1"], "git was run"
+
+
 def test_the_count_survives_a_restart(tmp_path):
     """A container restart must not quietly start the count again."""
     first, second = tmp_path / "first", tmp_path / "second"
@@ -310,3 +327,24 @@ def test_the_count_survives_a_restart(tmp_path):
     log = _run_cycles(second, pulls=[1])
 
     assert _stale_lines(log), log
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can write to any directory, so nothing is refused")
+@pytest.mark.parametrize("volume", ["site", "conf"])
+def test_a_volume_the_loop_cannot_write_is_named_with_the_fix(tmp_path, volume):
+    """The syncer stopped running as root, so volumes a root syncer wrote are not its own until
+    they are handed over. Without this every step failed with a PermissionError traceback that
+    said nothing about ownership, once a cycle, indefinitely."""
+    locked = tmp_path / volume
+    locked.mkdir()
+    locked.chmod(0o555)
+    try:
+        log = _run_cycles(tmp_path)
+    finally:
+        locked.chmod(0o755)
+    print(log)
+
+    refused = [line for line in log.splitlines() if "VOLUME NOT WRITABLE" in line]
+    assert refused and str(locked) in refused[0], log
+    assert f"runs as uid {os.geteuid()}" in refused[0]
+    assert "cycle complete" not in log, "the cycle carried on into a sync that could only fail"

@@ -15,9 +15,10 @@
 # (see deploy/docker-compose.yml); do not copy the numbers into another file, or the two
 # will drift and the behaviour will depend on how the container was started.
 #
-# Manifest source (supports both):
-#   - bind-mount a working copy at $REPO_DIR (git pull if it is a git repo), or
-#   - set REPO_URL to have this container clone it on first run.
+# Manifest source, one of:
+#   - the registry baked into the image (the default, REPO_DIR=/app),
+#   - a checkout bind-mounted at $REPO_DIR, which whoever mounted it keeps current, or
+#   - REPO_URL, which this container clones into $REPO_DIR on first run and pulls every cycle.
 set -eu
 
 REPO_DIR="${REPO_DIR:-/repo}"
@@ -67,8 +68,24 @@ write_number() {
 read_stamp() { read_number "$VERIFY_STAMP"; }
 write_stamp() { write_number "$VERIFY_STAMP" "$1"; }
 
+# The loop runs as an unprivileged user (deploy/Dockerfile.syncer), and a volume still owned by
+# root - written by a syncer from before that change, or a host directory bind-mounted in its
+# place - fails every write with a traceback that does not say why. Checked each cycle rather
+# than once at start-up, because the fix is applied from outside without restarting this.
+volumes_writable() {
+  for volume in "$CAIRN_SITE_DIR" "$(dirname "$CAIRN_ROUTES_FILE")"; do
+    if [ -d "$volume" ] && [ ! -w "$volume" ]; then
+      log "VOLUME NOT WRITABLE: $volume is owned by uid $(ls -ldn "$volume" | awk '{print $3}') and this loop runs as uid $(id -u); hand the volumes to it (docs/running-the-service.md)"
+      return 1
+    fi
+  done
+}
+
+# Only a checkout this container cloned is pulled. A bind-mounted one is the host's to keep
+# current, and is usually mounted read-only or owned by another user; pulling it failed every
+# cycle, which reported REPOSITORY STALE for a checkout that was exactly as current as intended.
 acquire_repo() {
-  if [ -d "$REPO_DIR/.git" ]; then
+  if [ -n "${REPO_URL:-}" ] && [ -d "$REPO_DIR/.git" ]; then
     log "git pull in $REPO_DIR"
     if git -C "$REPO_DIR" pull --ff-only; then
       write_number "$PULL_FAILURES_FILE" 0
@@ -84,7 +101,7 @@ acquire_repo() {
     log "cloning $REPO_URL into $REPO_DIR"
     git clone --depth 1 ${REPO_BRANCH:+-b "$REPO_BRANCH"} "$REPO_URL" "$REPO_DIR"
   else
-    log "using repo at $REPO_DIR (no git remote configured)"
+    log "using repo at $REPO_DIR as it is (no REPO_URL to pull from)"
   fi
 }
 
@@ -139,8 +156,9 @@ CYCLE_ATTENTION_BUILD_FAILED=6
 
 run_once() {
   run_mode="$1"
-  # $CYCLE_INCOMPLETE, not a literal 1. These three run before the build, so no build outcome
+  # $CYCLE_INCOMPLETE, not a literal 1. These run before the build, so no build outcome
   # is folded in; restating the number is what the enumeration above exists to stop.
+  volumes_writable || return "$CYCLE_INCOMPLETE"
   acquire_repo || return "$CYCLE_INCOMPLETE"
   cd "$REPO_DIR" || return "$CYCLE_INCOMPLETE"
   cairn validate || return "$CYCLE_INCOMPLETE"

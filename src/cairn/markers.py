@@ -17,8 +17,8 @@ every member of this enum documented?", which cannot be blind, and the accompany
 refuses to let a marker be spelled out as a literal anywhere else. Adding a marker is
 therefore a two-line change that fails the suite until the runbook mentions it.
 
-deploy/sync-loop.sh prints BUILD_FAILED and REPOSITORY_STALE, and deploy/web-entrypoint.sh prints
-ROUTES_REJECTED. Neither can import this module, so those are pinned to the scripts by tests.
+deploy/sync-loop.sh prints BUILD_FAILED, REPOSITORY_STALE and VOLUME_NOT_WRITABLE, and
+deploy/web-entrypoint.sh prints ROUTES_REJECTED. Neither can import this module, so those are pinned to the scripts by tests.
 """
 
 from __future__ import annotations
@@ -58,6 +58,7 @@ class Marker(StrEnum):
     # Printed by deploy/sync-loop.sh, which relays the rest but owns these.
     BUILD_FAILED = "BUILD FAILED"
     REPOSITORY_STALE = "REPOSITORY STALE"
+    VOLUME_NOT_WRITABLE = "VOLUME NOT WRITABLE"
 
     # Printed by deploy/web-entrypoint.sh, in the web container's log.
     ROUTES_REJECTED = "ROUTES REJECTED"

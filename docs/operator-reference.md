@@ -178,11 +178,18 @@ routes baked into its image instead, so the site stays up on routes as old as th
 `nginx -t` in the web container to see why, fix the manifest that produced it, and the next
 sync cycle's routes are picked up within a minute.
 
+**`VOLUME NOT WRITABLE`** - printed by the syncer loop, not by `cairn`, at the start of a cycle
+it then skips. The syncer runs as uid 10001, and the named directory belongs to someone else:
+volumes written by a syncer from before 0.3.0, which ran as root, or a host directory
+bind-mounted in place of a volume. Nothing was written. Hand the volumes over once, as described
+in [Running the service](running-the-service.md#the-syncer-runs-unprivileged); the next cycle
+picks it up without a restart.
+
 **`BUILD FAILED`** - printed by the syncer loop, not by `cairn`. The replication succeeded but
 the render did not, so the site is serving its previous state: correct, just not current.
 
-**`REPOSITORY STALE`** - printed by the syncer loop, not by `cairn`. `git pull` in the manifests
-checkout has failed for `PULL_FAILURE_ALERT` cycles in a row (default 3). Every cycle still runs on
+**`REPOSITORY STALE`** - printed by the syncer loop, not by `cairn`, in git-pull mode only (a
+bind-mounted checkout is never pulled). `git pull` in the manifests checkout has failed for `PULL_FAILURE_ALERT` cycles in a row (default 3). Every cycle still runs on
 the existing checkout, so the site is correct for what it has, but merged manifest changes are not
 reaching it. Check the syncer's network access, the remote's credentials, and whether the checkout
 has local commits or a rewritten upstream that `--ff-only` refuses. A single failed pull is logged

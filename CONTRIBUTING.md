@@ -131,9 +131,29 @@ The full documentation is in [docs/](docs/README.md):
 
 ```bash
 python -m venv .venv && . .venv/bin/activate
-pip install -e ".[dev]"
+pip install --require-hashes -r requirements-dev.lock
+pip install --no-deps --no-build-isolation -e .
 pytest
 ```
 
 Keep the dependency set small and prefer the standard library - this is preservation
 infrastructure and needs to keep building for a long time.
+
+### Dependencies
+
+`pyproject.toml` declares what Cairn needs; `requirements.lock` (what the images install) and
+`requirements-dev.lock` (that plus pytest, for CI and development) pin every package to a
+version and its hashes. After changing a dependency in `pyproject.toml`, or to take updates,
+regenerate both with [pip-tools](https://pip-tools.readthedocs.io/) under Python 3.12, the
+version the images run:
+
+```bash
+pip-compile --generate-hashes --allow-unsafe --all-build-deps --strip-extras --no-emit-index-url \
+  --upgrade --output-file=requirements.lock pyproject.toml
+pip-compile --generate-hashes --allow-unsafe --all-build-deps --strip-extras --no-emit-index-url \
+  --extra=dev --constraint=requirements.lock --output-file=requirements-dev.lock pyproject.toml
+```
+
+Drop `--upgrade` to change only what `pyproject.toml` now requires. The second command takes its
+versions from the first, so the tests run against exactly what ships; `tests/test_supply_chain.py`
+fails if the two disagree, or if either misses a declared dependency.

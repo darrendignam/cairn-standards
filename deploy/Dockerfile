@@ -4,10 +4,12 @@
 FROM python:3.12-slim-trixie AS builder
 WORKDIR /work
 
-# Install the tooling first (layer caches until deps change).
-COPY pyproject.toml README.md ./
+# Hash-locked: a rebuild installs exactly the dependencies that were reviewed and tested, or
+# fails. The project itself is installed without resolving anything further.
+COPY pyproject.toml README.md requirements.lock ./
 COPY src ./src
-RUN pip install --no-cache-dir .
+RUN pip install --no-cache-dir --require-hashes -r requirements.lock \
+ && pip install --no-cache-dir --no-deps --no-build-isolation .
 
 # Then bring in the registry and produce site/ + build/nginx/cairn-routes.conf.
 COPY schemas ./schemas
@@ -27,10 +29,14 @@ RUN --mount=type=secret,id=github_token,required=false \
            cairn validate && cairn all'
 
 # ---------- runtime stage: a small nginx that seeds volumes and self-reloads ----------
-FROM nginx:1.27-alpine AS runtime
+FROM nginx:1.30-alpine AS runtime
+# The volume mount points and the snapshot belong to the syncer's unprivileged user (uid 10001,
+# created in deploy/Dockerfile.syncer), so whichever container mounts a fresh volume first, and
+# whether or not it is seeded from here, the syncer can write to it. nginx only needs to read.
 RUN rm -f /etc/nginx/conf.d/default.conf \
  && rm -rf /usr/share/nginx/html/* \
- && mkdir -p /etc/nginx/cairn
+ && mkdir -p /etc/nginx/cairn \
+ && chown 10001:10001 /usr/share/nginx/html /etc/nginx/cairn
 COPY deploy/nginx.conf /etc/nginx/nginx.conf
 COPY deploy/mime.types /etc/nginx/mime.types
 COPY deploy/web-entrypoint.sh /usr/local/bin/web-entrypoint.sh
@@ -38,8 +44,8 @@ RUN chmod +x /usr/local/bin/web-entrypoint.sh
 
 # Image-baked snapshot: seeds empty volumes on first boot so the site works before the
 # syncer's first run. The syncer later overwrites these with freshly-replicated content.
-COPY --from=builder /work/site/ /seed/
-COPY --from=builder /work/build/nginx/ /seed-conf/
+COPY --from=builder --chown=10001:10001 /work/site/ /seed/
+COPY --from=builder --chown=10001:10001 /work/build/nginx/ /seed-conf/
 
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
