@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import ast
 import dataclasses
+import html
 import posixpath
 import re
 from pathlib import Path
@@ -430,3 +431,41 @@ def test_the_stamp_the_runbook_says_to_delete_is_the_one_the_loop_reads():
     print(f"the loop reads {stamp}; the runbook deletes {deletions}")
     assert deletions, "the runbook does not say how to force a verify"
     assert set(deletions) == {stamp}, f"the loop reads {stamp}, but the runbook deletes {deletions}"
+
+
+WITHDRAWN_BESIDE_CURRENT = """
+  - version: 1.0.1
+    lifecycle: published
+    served: false
+    ref: v1.0.1
+    artifacts:
+      - { name: demo.xsd, role: schema, from: repo, path: demo.xsd }
+"""
+
+
+def test_the_410_page_sends_readers_somewhere_that_still_answers(tmp_path):
+    """The 410 page said a withdrawn version's landing page might explain the withdrawal, but
+    the 410 rule covers that page too: `/demo/v1.0.1` answers 410. Every place the page names
+    now has to be served, and has to list the withdrawn version."""
+    from fakes import MANIFEST, workspace
+
+    from cairn.config import site_dir
+    from cairn.manifest import load_all
+    from cairn.nginx import render_routes
+    from cairn.render import render_site
+
+    root = workspace(tmp_path / "ws", {"demo": MANIFEST + WITHDRAWN_BESIDE_CURRENT})
+    standards = load_all(root)
+    render_site(standards, root, log=lambda *a: None)
+    site = site_dir(root)
+    gone = re.findall(r'location ~ "([^"]+)" \{ return 410; \}', render_routes(standards, site))
+    assert any(re.match(rule, "/demo/v1.0.1") for rule in gone), f"the withdrawn release is not 410: {gone}"
+
+    page = (site / "410.html").read_text(encoding="utf-8")
+    named = [html.unescape(code).replace("<standard>", "demo") for code in re.findall(r"<code>([^<]+)</code>", page)]
+    print(f"410 rules {gone}; the 410 page names {named}")
+    assert named, "the 410 page names no page to go to instead"
+    for path in named:
+        assert not any(re.match(rule, path) for rule in gone), f"the 410 page sends readers to {path}, which is 410 too"
+        listing = (site / path.strip("/") / "index.html").read_text(encoding="utf-8")
+        assert "v1.0.1" in listing and "withdrawn" in listing, f"{path} does not list the withdrawn version"
