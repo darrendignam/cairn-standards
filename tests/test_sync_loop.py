@@ -42,11 +42,13 @@ def _exit_code_defs() -> str:
 
 def _run_cycles(
     tmp_path: Path, *, build_rc: int = 0, sync_rc: int = 0, cycles: int = 1, pulls: list[int] | None = None,
+    cloned: bool = True,
 ) -> str:
     """Start the loop, let it finish *cycles* cycles, stop it, and return everything it logged.
 
-    With *pulls*, the repo directory is a git checkout and a stubbed `git pull` exits with each
-    code in turn, then 0 once the list runs out.
+    With *pulls*, the repo directory is a git checkout and a stubbed `git` exits with each code
+    in turn, then 0 once the list runs out. It is one the loop cloned from REPO_URL unless
+    *cloned* is false, in which case it stands for a bind-mounted checkout.
     """
     stub_dir = tmp_path / "bin"
     stub_dir.mkdir()
@@ -96,6 +98,10 @@ def _run_cycles(
         "SYNC_INTERVAL": "3600" if cycles == 1 else "0",
         "VERIFY_INTERVAL": "3600",
     }
+    if pulls is not None and cloned:
+        # Never contacted: the checkout already exists, so the loop pulls (the stub) rather
+        # than cloning.
+        env["REPO_URL"] = "https://example.invalid/cairn-standards.git"
 
     proc = subprocess.Popen(
         ["/bin/sh", str(SYNC_LOOP)], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
@@ -293,6 +299,17 @@ def test_a_successful_pull_resets_the_count(tmp_path):
 
     assert log.count("git pull failed") == 4
     assert not _stale_lines(log), "failures either side of a good pull were added together"
+
+
+def test_a_bind_mounted_checkout_is_never_pulled(tmp_path):
+    """The host keeps a bind-mounted checkout current, and mounts it read-only or as another
+    user, so a pull from here always failed and raised REPOSITORY STALE after three cycles."""
+    log = _run_cycles(tmp_path, cycles=4, pulls=[1, 1, 1, 1], cloned=False)
+    print(log)
+
+    assert "git pull" not in log
+    assert not _stale_lines(log), log
+    assert (tmp_path / "pull-codes").read_text().split() == ["1", "1", "1", "1"], "git was run"
 
 
 def test_the_count_survives_a_restart(tmp_path):
