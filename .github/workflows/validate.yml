@@ -5,6 +5,11 @@ on:
   push:
     branches: [main]
 
+# Nothing here writes to the repository. The dry-run sync sends this token to GitHub's API and
+# raw hosts, so it carries no more than reading needs.
+permissions:
+  contents: read
+
 jobs:
   validate:
     runs-on: ubuntu-latest
@@ -85,3 +90,17 @@ jobs:
         run: |
           git worktree add /tmp/baseline "origin/${{ github.base_ref }}"
           cairn validate --baseline /tmp/baseline
+
+      # The step above runs this pull request's own compare_to_baseline, so a pull request that
+      # edits the gate also decides its own verdict. This runs the base branch's copy, which the
+      # pull request cannot touch, over the same two checkouts. Both must pass: the base's rules
+      # cannot be weakened from inside a pull request, and a new rule applies from the pull
+      # request that adds it. A pull request that changes the manifest format can fail here
+      # because the base's model code does not know the new shape; that is a change to the gate
+      # itself, and needs a maintainer's review either way.
+      - name: Write-once check with the base branch's Cairn
+        if: github.event_name == 'pull_request'
+        run: |
+          python -m venv /tmp/base-cairn
+          /tmp/base-cairn/bin/pip install --quiet /tmp/baseline
+          /tmp/base-cairn/bin/cairn validate --baseline /tmp/baseline

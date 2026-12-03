@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html
 import json
 from datetime import datetime, timezone
 from functools import lru_cache
@@ -197,7 +198,7 @@ def _overview_html(std: Standard, log, degraded: list[str]) -> str:
     cd = std.content_dir
     src = _read_content(cd / "overview.md", log, degraded) if cd else None
     if not src:
-        return f"<p>{std.summary}</p>"
+        return f"<p>{html.escape(std.summary)}</p>"
     return md.markdown(src, extensions=["extra", "sane_lists", "toc"])
 
 

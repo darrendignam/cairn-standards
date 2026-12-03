@@ -40,7 +40,9 @@ from .manifest import (
 )
 from .markers import Marker
 from .util import (
+    API_BASE,
     PUBLISHED_MODE,
+    RAW_BASE,
     TEMP_PREFIX,
     DecodeError,
     is_provenance_record_set,
@@ -52,9 +54,6 @@ from .util import (
     reap_temp_files,
     sha256_hex,
 )
-
-RAW_BASE = "https://raw.githubusercontent.com"
-API_BASE = "https://api.github.com"
 
 # Written into a publication's directory by something other than the artifact loop: the
 # render's page for it, and this module's own metadata. Never candidates for reaping.
@@ -134,9 +133,9 @@ def resolve(std: Standard, publication: Publication, art: Artifact, client: http
         if not tag:
             raise SyncError(f"{std.id} {publication.slug} {art.name}: release-asset needs a release_tag")
         api = f"{API_BASE}/repos/{repo}/releases/tags/{tag}"
-        # Through the same retry as the fetch and the probe. A fork's pull request calls this
-        # unauthenticated, so 429 is the expected fault, and it is the first request made -
-        # so without this the retry added for exactly that case never got to see it.
+        # Through the same retry as the fetch and the probe. A rate-limited client gets 429
+        # here first, since this is the first request made - so without this the retry added
+        # for exactly that case never got to see it.
         try:
             resp = _with_retry(lambda: client.get(api))
         except httpx.HTTPError as exc:
@@ -1268,9 +1267,9 @@ REACHABILITY_BACKOFF_SECONDS = 1.0
 REACHABILITY_RETRY_BELOW_SECONDS = 5.0
 
 # Client errors that are not a statement about the resource. raw.githubusercontent.com answers
-# 429 to an unauthenticated client over its rate limit, which is exactly what a fork's pull
-# request is - secrets.GITHUB_TOKEN is unavailable there - so treating every 4xx as definitive
-# reddened branches that had nothing to do with the manifests, the very thing the retry is for.
+# 429 to a client over its rate limit, which a busy CI runner or a run without a token reaches,
+# so treating every 4xx as definitive reddened branches that had nothing to do with the
+# manifests, the very thing the retry is for.
 RETRYABLE_CLIENT_STATUS = frozenset({408, 429})
 
 # Bound here so tests can replace them without patching the stdlib for the whole interpreter.

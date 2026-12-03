@@ -43,13 +43,57 @@ _EXT_MEDIA_TYPES = {
 }
 
 
-def http_client() -> httpx.Client:
-    """An HTTP client with our UA and (if present) a GitHub token for higher rate limits."""
-    headers = {"User-Agent": USER_AGENT}
+RAW_BASE = "https://raw.githubusercontent.com"
+API_BASE = "https://api.github.com"
+
+# The token raises GitHub's rate limits on the two hosts Cairn fetches from, and is a credential
+# everywhere else. Exact host, https and the default port only: a suffix match would hand it
+# to api.github.com.attacker.example, and a manifest names its `from: url` hosts freely.
+_GITHUB_TOKEN_HOSTS = frozenset(httpx.URL(base).host for base in (RAW_BASE, API_BASE))
+
+
+def _token_allowed(url: httpx.URL) -> bool:
+    return url.scheme == "https" and url.host in _GITHUB_TOKEN_HOSTS and url.port is None
+
+
+class _GitHubToken(httpx.Auth):
+    """Bearer token on a request that starts at a GitHub host Cairn fetches from.
+
+    httpx runs an auth flow once per request, before following redirects, so a chain that
+    starts anywhere else never gains the token - not even when it is redirected onto GitHub,
+    where the token could read a private repository on behalf of a manifest's third-party URL.
+    """
+
+    def __init__(self, token: str) -> None:
+        self._header = f"Bearer {token}"
+
+    def auth_flow(self, request: httpx.Request):
+        if _token_allowed(request.url):
+            request.headers["Authorization"] = self._header
+        yield request
+
+
+def _drop_foreign_authorization(request: httpx.Request) -> None:
+    """Request hook, run on every redirect hop: no Authorization header leaves for another host.
+
+    httpx already strips it on a cross-origin redirect. This states the rule here instead of
+    relying on that one, including for the same-origin cases httpx lets through.
+    """
+    if not _token_allowed(request.url):
+        request.headers.pop("Authorization", None)
+
+
+def http_client(transport: httpx.BaseTransport | None = None) -> httpx.Client:
+    """An HTTP client with our UA, sending GITHUB_TOKEN (or GH_TOKEN) to GitHub hosts only."""
     token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
-    if token:
-        headers["Authorization"] = f"Bearer {token}"
-    return httpx.Client(headers=headers, timeout=30.0, follow_redirects=True)
+    return httpx.Client(
+        headers={"User-Agent": USER_AGENT},
+        auth=_GitHubToken(token) if token else None,
+        event_hooks={"request": [_drop_foreign_authorization]},
+        timeout=30.0,
+        follow_redirects=True,
+        transport=transport,
+    )
 
 
 class DecodeError(ValueError):

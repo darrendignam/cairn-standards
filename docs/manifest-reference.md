@@ -158,7 +158,7 @@ artifact and then overwrite it with its own metadata.
 | `repo` | `path`, and a ref from somewhere | `raw.githubusercontent.com/<repo>/<ref>/<path>` |
 | `github-pages` | `path` | `https://<owner>.github.io/<name>/<path>` |
 | `release-asset` | `asset` | a file attached to a GitHub Release |
-| `url` | `url` | that absolute URL, verbatim |
+| `url` | `url` | that absolute URL, verbatim, without credentials |
 
 - `repo` needs a ref from somewhere. If none of `artifact.ref`, the publication's `ref`, or
   `source.ref` is set, the sync fails with a clear error. There is no default-branch
@@ -236,6 +236,9 @@ reliable and raises the rate limit, but it is not required.
 ## What validation checks
 
 `cairn validate` runs the JSON Schema first, then consistency checks the schema cannot express.
+The schema step also enforces formats: `released` must be a calendar date (`YYYY-MM-DD`), and
+every URL a page links to or Cairn downloads (`links[].url`, `steward.homepage`,
+`steward.github`, an artifact's `url`) must be an absolute `http://` or `https://` URL.
 A manifest can be perfectly schema-valid and still fail these:
 
 - `id` matches the folder name
@@ -244,6 +247,9 @@ A manifest can be perfectly schema-valid and still fail these:
 - every release's major has a `major_lines` entry
 - no duplicate artifact names within one release or revision
 - each artifact carries the locator field its `from` requires
+- no `repo`, `ref`, `path` or `release_tag` (on the source, a publication or an artifact) has
+  an empty, `.` or `..` segment, a backslash, or a percent-encoded separator, any of which
+  would fetch from a different repository than the one recorded in provenance
 - each artifact name is a bare filename and is not one Cairn generates
 - a rules revision's label is a real calendar date, and `applies_to` has a `major_lines` entry,
   and no two revisions share a major line and a label

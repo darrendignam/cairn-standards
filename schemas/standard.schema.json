@@ -24,8 +24,8 @@
       "required": ["org"],
       "properties": {
         "org": { "type": "string", "minLength": 1 },
-        "homepage": { "type": "string", "format": "uri" },
-        "github": { "type": "string", "format": "uri" },
+        "homepage": { "$ref": "#/$defs/web_url" },
+        "github": { "$ref": "#/$defs/web_url" },
         "contacts": { "type": "array", "items": { "type": "string" } }
       }
     },
@@ -49,7 +49,7 @@
         "required": ["label", "url"],
         "properties": {
           "label": { "type": "string" },
-          "url": { "type": "string", "format": "uri" }
+          "url": { "$ref": "#/$defs/web_url" }
         }
       }
     },
@@ -80,6 +80,12 @@
     }
   },
   "$defs": {
+    "web_url": {
+      "type": "string",
+      "format": "uri",
+      "pattern": "^https?://[^\\s]+$",
+      "description": "An absolute http or https URL. Every one of these becomes a link or a download, so other schemes (javascript:, data:, file:) are refused."
+    },
     "release": {
       "type": "object",
       "additionalProperties": false,
@@ -188,7 +194,7 @@
         "repo": { "type": "string", "pattern": "^[^/\\s]+/[^/\\s]+$", "description": "For from=repo/release-asset/github-pages: repo override (owner/name)." },
         "asset": { "type": "string", "description": "For from=release-asset: asset filename or glob within the GitHub Release." },
         "release_tag": { "type": "string", "description": "For from=release-asset: the GitHub Release tag (defaults to the release ref)." },
-        "url": { "type": "string", "format": "uri", "description": "For from=url: absolute download URL." },
+        "url": { "$ref": "#/$defs/web_url", "description": "For from=url: absolute download URL." },
         "media_type": { "type": "string", "description": "Override the served Content-Type (else inferred from extension)." },
         "title": { "type": "string", "description": "Human label for the landing page / RDDL." }
       }
