@@ -29,7 +29,8 @@ based_on: "International Standard for Describing Functions (ISDF), 2007"   # opt
 
 `id` is the URL segment: `standards.openpreservation.org/<id>`. It must match the folder name,
 and it must **not** encode the responsible organisation. Organisations change; the identifier
-should not. `assets` and `healthz` are taken by the site itself and cannot be used.
+should not. It is 2 to 40 lowercase ASCII letters, digits and hyphens, with a letter or digit at
+each end. `assets` and `healthz` are taken by the site itself and cannot be used.
 
 ## Kind
 
@@ -114,9 +115,10 @@ releases:
         title: "EAC-F 1 W3C XML Schema"
 ```
 
-Versions are strict three-part semver: `MAJOR.MINOR.PATCH`, all integers. There is no support
-for pre-release or build suffixes. `1.0.0-rc1` is invalid, and would also break version
-sorting, which parses three integers. To express pre-release maturity use `maturity`.
+Versions are strict three-part semver: `MAJOR.MINOR.PATCH`, all integers written in ASCII
+digits. There is no support for pre-release or build suffixes. `1.0.0-rc1` is invalid, and
+would also break version sorting, which parses three integers. To express pre-release maturity
+use `maturity`.
 
 `lifecycle`, `served` and `maturity` are three separate fields doing three separate jobs; what
 each decides is in [Lifecycle and freezing](lifecycle-and-freezing.md). The short version:
@@ -277,20 +279,30 @@ reliable and raises the rate limit, but it is not required.
 
 ## What validation checks
 
-`cairn validate` runs the JSON Schema first, then consistency checks the schema cannot express.
-The schema step also enforces formats: `released` must be a calendar date (`YYYY-MM-DD`), and
-every URL a page links to or Cairn downloads (`links[].url`, `steward.homepage`,
-`steward.github`, an artifact's `url`) must be an absolute `http://` or `https://` URL.
-A manifest can be perfectly schema-valid and still fail these:
+`cairn validate` runs the JSON Schema first, then checks of its own. The schema describes the
+shape of a manifest, and it is what your editor validates against. The checks in code are the
+gate. Every rule that decides what is frozen, how a URL is routed, or what a page links to or
+Cairn downloads is enforced in code, even where the schema states it too: on a pull request the
+schema in use is the pull request's own, and its patterns let a trailing newline and non-ASCII
+digits through. The schema step also enforces formats: `released` must be a calendar date
+(`YYYY-MM-DD`). A manifest can be perfectly schema-valid and still fail these:
 
 - nothing under `standards/` is a symbolic link: not `standard.yaml`, not a file in
   `content/`, not a folder. Git keeps a link as a link, and Cairn would read whatever it points
   at and could publish it. This is checked before any manifest is read, and CI asks git the
   same question
-- `id` matches the folder name, and is not `assets` or `healthz`
-- every version (`version`, `latest`, `tested_against`, `minimum_version`) is exactly `X.Y.Z`.
-  The schema's pattern lets a trailing newline through, which would break the generated nginx
-  routes
+- `id` matches the folder name, is not `assets` or `healthz`, and fits the id pattern exactly.
+  The schema's pattern lets a trailing newline through, and the id is written into every nginx
+  route for the standard
+- every version (`version`, `latest`, `tested_against`, `minimum_version`) is exactly `X.Y.Z`
+  in ASCII digits. The schema's pattern lets a trailing newline through, which would break the
+  generated nginx routes, and Python reads its `\d` as any Unicode digit
+- every `major_lines[].major` and every rules revision's `applies_to` is a whole number written
+  without a decimal point. JSON Schema counts `1.0` as an integer, and it would be routed as
+  `/<id>/v1.0` instead of `/<id>/v1`
+- a *published* release or rules revision has a `ref` of its own
+- every URL a page links to or Cairn downloads (`links[].url`, `steward.homepage`,
+  `steward.github`, an artifact's `url`) is an absolute `http://` or `https://` URL
 - no duplicate release versions, and no major line listed twice
 - every `major_lines[].latest` names a release that exists, is in that major line, and is served
 - every release's major has a `major_lines` entry
@@ -299,10 +311,14 @@ A manifest can be perfectly schema-valid and still fail these:
 - no `repo`, `ref`, `path` or `release_tag` (on the source, a publication or an artifact) has
   an empty, `.` or `..` segment, a backslash, or a percent-encoded separator, any of which
   would fetch from a different repository than the one recorded in provenance
+- every `repo` is a GitHub `owner/name` in ASCII letters, digits and hyphens, with `.` and `_`
+  also allowed in the name. A `github-pages` artifact puts the owner into the host name, so a
+  `#`, `?`, `@` or `:` there would send the fetch to another host. The syncer also refuses a
+  Pages URL that does not land on `<owner>.github.io`
 - each artifact name is a bare filename and is not one Cairn generates
 - a `kind: document` standard has no `rules`, no major line `namespace`, and no XML artifact role
-- a rules revision's label is a real calendar date, and `applies_to` has a `major_lines` entry,
-  and no two revisions share a major line and a label
+- a rules revision's label is a real calendar date in ASCII digits, and `applies_to` has a
+  `major_lines` entry, and no two revisions share a major line and a label
 - a revision's `tested_against` and `minimum_version` each name a release of this standard in
   that same major line, and `tested_against` is not below `minimum_version`
 - a *published* revision's `tested_against` and `minimum_version` each name a *published*

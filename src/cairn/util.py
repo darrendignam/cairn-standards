@@ -215,6 +215,23 @@ def is_safe_artifact_name(name: str) -> bool:
     """Whether *name* is a bare filename an artifact may be published under."""
     return _SAFE_ARTIFACT_NAME.match(name) is not None
 
+
+# A standard's id is the top-level URL segment: it is written into every nginx location block for
+# that standard and joined onto the document root. The manifest gate and the document-root scan
+# share this predicate so they cannot disagree about what a standard's folder may be called.
+# `\Z`, not `$`, for the reason the artifact name above spells out: `id: "ab\n"` in a folder of
+# that name validated, split the generated routes across two lines, and `nginx -t` refused the
+# whole file, freezing routing for every standard in the registry.
+_STANDARD_ID = re.compile(r"\A[a-z0-9]([a-z0-9-]*[a-z0-9])?\Z")
+_STANDARD_ID_LENGTH = range(2, 41)
+
+
+def is_standard_id(value: str) -> bool:
+    """Whether *value* may name a standard: 2 to 40 lowercase ASCII letters, digits and hyphens,
+    with a letter or digit at each end."""
+    return len(value) in _STANDARD_ID_LENGTH and _STANDARD_ID.match(value) is not None
+
+
 # A rules revision label is a dated `YYYY-MM` or `YYYY-MM-DD`, and it is checked here for the
 # same two reasons the artifact name above is. It becomes a path segment that is joined onto
 # the document root and handed to mkdir(), so `..` in it escapes the tree; and the schema's
@@ -224,7 +241,12 @@ def is_safe_artifact_name(name: str) -> bool:
 # `latest` pointer resolves by that order, and a label nobody can order leaves the pointer's
 # target depending on manifest sequence. It also keeps the word `latest` out of the revision
 # space, so a revision can never shadow the pointer that resolves to it.
-_SAFE_REVISION = re.compile(r"\A\d{4}-(0[1-9]|1[0-2])(-(0[1-9]|[12][0-9]|3[01]))?\Z")
+#
+# `[0-9]`, not `\d`: in a Python pattern `\d` is any Unicode decimal digit, and strptime reads
+# them too. A revision written in fullwidth digits looks like `2026-07`, one in Arabic-Indic
+# digits does not, and both validated as real dates and sorted above every ASCII revision, so
+# either took `latest` for good - a published revision can never leave the manifest.
+_SAFE_REVISION = re.compile(r"\A[0-9]{4}-(0[1-9]|1[0-2])(-(0[1-9]|[12][0-9]|3[01]))?\Z")
 
 
 def is_dated_revision(label: str) -> bool:
@@ -438,7 +460,11 @@ def media_type_for(name: str) -> str:
 # is ECMA-262, where `$` also matches before a trailing newline. A version is written into
 # comments and paths in the generated routes file, so `1.0.0\n` validated, split a comment,
 # and left a bare line that nginx refused.
-_SEMVER = re.compile(r"\A\d+\.\d+\.\d+\Z")
+#
+# `[0-9]` rather than `\d`, which in a Python pattern matches any Unicode digit: `int()` parses
+# those as well, so `١.٠.٠` passed, sorted as 1.0.0, and was written into the routes and the
+# document root as a URL segment nobody could type.
+_SEMVER = re.compile(r"\A[0-9]+\.[0-9]+\.[0-9]+\Z")
 
 
 def is_semver(value: str) -> bool:

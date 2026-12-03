@@ -36,7 +36,7 @@ Four things to get right:
    and it is one-way. If you need to stop serving it later, set `served: false`, which leaves
    the promise intact.
 
-2. **Pin `ref` to a tag.** The schema requires this as soon as `lifecycle` is `published`, so a
+2. **Pin `ref` to a tag.** Validation requires this as soon as `lifecycle` is `published`, so a
    promotion without it fails validation rather than shipping. Before promotion the release may
    inherit `source.ref`, which points at a branch. Freezing against a branch is meaningless,
    because the branch keeps moving. The tag is whatever upstream actually cut, which is rarely

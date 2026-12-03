@@ -101,6 +101,25 @@ def _repo_owner_name(repo: str) -> tuple[str, str]:
     return owner, name
 
 
+def _require_host(url: str, host: str, where: str) -> None:
+    """Refuse a URL assembled from manifest values unless it lands on the host it was built for.
+
+    A github-pages URL is the one Cairn builds with a manifest value inside the host name, so an
+    owner carrying `#`, `?`, `@` or `:` ended the host early: `evil.example#/x` fetched from
+    evil.example while provenance recorded `from: github-pages`. Validation refuses such a repo;
+    this holds for a manifest that reached the syncer without passing it.
+    """
+    try:
+        actual = httpx.URL(url).host
+    except httpx.InvalidURL as exc:
+        raise SyncError(f"{where}: {url!r} is not a URL Cairn can fetch [{_describe(exc)}]") from exc
+    if actual != host.lower():
+        raise SyncError(
+            f"{where}: {url!r} would be fetched from {actual!r} rather than {host.lower()!r}; "
+            f"check the artifact's repo"
+        )
+
+
 def _recorded_release_asset(std: Standard, publication: Publication, art: Artifact, frozen: dict) -> Resolved | None:
     """Where a frozen release asset was published from, if the manifest still names that place.
 
@@ -145,12 +164,15 @@ def resolve(std: Standard, publication: Publication, art: Artifact, client: http
 
     if art.from_ == "github-pages":
         owner, name = _repo_owner_name(repo)
-        site = f"https://{owner}.github.io"
+        host = f"{owner}.github.io"
+        site = f"https://{host}"
         # A repo named `<owner>.github.io` is the owner's user or organization site, which
         # GitHub serves from the root rather than under the repo name. GitHub treats the name
         # case-insensitively.
-        base = site if name.lower() == f"{owner}.github.io".lower() else f"{site}/{name}"
-        return Resolved(url=f"{base}/{art.path}", repo=repo)
+        base = site if name.lower() == host.lower() else f"{site}/{name}"
+        url = f"{base}/{art.path}"
+        _require_host(url, host, f"{std.id} {publication.slug} {art.name}")
+        return Resolved(url=url, repo=repo)
 
     if art.from_ == "release-asset":
         tag = ref

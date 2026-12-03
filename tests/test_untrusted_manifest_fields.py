@@ -77,6 +77,28 @@ def test_a_url_that_is_not_http_or_https_is_refused(tmp_path, place, url):
 
 
 @pytest.mark.parametrize("place", PLACES)
+@pytest.mark.parametrize("url", BAD_SCHEMES)
+def test_a_url_that_is_not_http_or_https_is_refused_by_the_code_too(tmp_path, place, url):
+    """The schema is the pull request's own on a pull request, and the base branch's Cairn read
+    it from there, so a pull request could delete `web_url` and link `javascript:` from a page in
+    the same change. The scheme is enforced in code as well; the schema here enforces nothing."""
+    root = workspace(tmp_path / "ws", {"demo": PLACES[place](url)})
+    (root / "schemas" / "standard.schema.json").write_text('{"type": "object"}', encoding="utf-8")
+    with pytest.raises(ManifestError, match="is not an absolute http:// or https:// URL") as caught:
+        load_all(root)
+    print(f"{place} = {url!r} refused with:\n{caught.value}")
+
+
+@pytest.mark.parametrize("place", PLACES)
+def test_a_url_with_a_trailing_newline_is_refused(tmp_path, place):
+    """The schema's `$` matches before a final newline, so its http(s) pattern accepted one."""
+    body = PLACES[place]("https://example.org/a\\n")
+    with pytest.raises(ManifestError, match="is not an absolute http:// or https:// URL") as caught:
+        _load(tmp_path, body)
+    print(f"{place} refused with:\n{caught.value}")
+
+
+@pytest.mark.parametrize("place", PLACES)
 @pytest.mark.parametrize("url", GOOD_URLS)
 def test_http_and_https_urls_are_accepted(tmp_path, place, url):
     standards, _ = _load(tmp_path, PLACES[place](url))
@@ -138,6 +160,53 @@ def test_a_release_asset_tag_that_walks_out_is_refused(tmp_path):
     body = MANIFEST.replace(ARTIFACT, "{ name: demo.xsd, role: schema, from: release-asset, asset: demo.xsd, release_tag: ../../../user }")
     with pytest.raises(ManifestError, match="release_tag"):
         _load(tmp_path, body)
+
+
+# Each one passes the schema's `^[^/\s]+/[^/\s]+$`, and each ends the host early once the owner is
+# put into https://<owner>.github.io.
+HOST_STEERING_REPOS = [
+    "evil.example#/x",
+    "evil.example?/x",
+    "x@evil.example/y",
+    "evil.example:443/x",
+    "owner/repo#x",
+    "ówner/repo",
+    "owner/repo\n",     # the schema's `$` matches before a trailing newline
+]
+
+def _yaml_string(value: str) -> str:
+    """A double-quoted YAML scalar holding *value* exactly, newline included."""
+    return '"' + value.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n") + '"'
+
+
+REPO_PLACES = {
+    "source.repo": lambda quoted: MANIFEST.replace("repo: owner/repo,", f"repo: {quoted},"),
+    "artifact repo": lambda quoted: MANIFEST.replace(
+        ARTIFACT, f"{{ name: demo.pdf, role: documentation, from: github-pages, path: demo.pdf, repo: {quoted} }}"
+    ),
+}
+
+
+@pytest.mark.parametrize("place", REPO_PLACES)
+@pytest.mark.parametrize("repo", HOST_STEERING_REPOS, ids=repr)
+def test_a_repo_that_could_steer_the_fetch_to_another_host_is_refused(tmp_path, place, repo):
+    """`evil.example#/x` resolved to https://evil.example#.github.io/x/..., which is a request to
+    evil.example, while provenance recorded `from: github-pages`. `_leaves_its_repository`
+    looks for traversal and never considered the host."""
+    quoted = _yaml_string(repo)
+    body = REPO_PLACES[place](quoted)
+    assert quoted in body, f"fixture did not substitute {place}"
+    with pytest.raises(ManifestError, match="could send the fetch to another host") as caught:
+        _load(tmp_path, body)
+    print(f"{place} = {repo!r} refused with:\n{caught.value}")
+
+
+@pytest.mark.parametrize(
+    "repo", ["SAA-SDT/eas-schemas", "openpreserve/cairn-standards", "owner/owner.github.io", "a1/b_c.d-e"]
+)
+def test_an_ordinary_github_repo_is_accepted(tmp_path, repo):
+    standards, _ = _load(tmp_path, MANIFEST.replace("repo: owner/repo,", f"repo: {repo},"))
+    assert standards[0].source.repo == repo
 
 
 @pytest.mark.parametrize("ref", ["main", "v1.0.0", "release/2026-07", "EAS-2026-07", "a1b2c3d"])
